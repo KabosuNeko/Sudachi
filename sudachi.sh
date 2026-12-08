@@ -9,11 +9,16 @@ CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/sudachi"
 CONFIG_FILE="$CONF/config"
 PLAYER_DEFAULT="mpv"
 
-# K20 Stremio addons: KKPhim/VSMov/NguonC and AnimeVietsub, ads stripped server-side.
-API_K20="https://sc.k-20.xyz"
-API_K20_ANIME="https://anime.k-20.xyz"
+# K20 Stremio addons: VSMov/NguonC and AnimeVietsub, ads stripped server-side.
+# Defaults; K20 moves domains, so config can override both (K20_URL, K20_ANIME_URL).
+K20_DEFAULT="https://sc.k-20.xyz"
+K20_ANIME_DEFAULT="https://anime.k-20.xyz"
+API_K20="$K20_DEFAULT"
+API_K20_ANIME="$K20_ANIME_DEFAULT"
 # K20 answers 404 to curl's default User-Agent.
 UA="Sudachi"
+# KKPhim's own public API: works without K20 (see k20_get).
+API_KKPHIM="https://phimapi.com"
 # Kitsu (the anime catalog Stremio uses) supplies covers and synopses that K20 Anime lacks.
 KITSU_SEARCH="https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-list"
 
@@ -70,12 +75,28 @@ load_settings() {
         value="${value#\'}"
 
         # Keys from older versions (QUALITY, AD_BLOCK, SOURCE, SEARCH_SOURCES) are ignored.
-        [[ "$key" == PLAYER_DEFAULT && ( "$value" == mpv || "$value" == vlc ) ]] && PLAYER_DEFAULT="$value"
+        case "$key" in
+            PLAYER_DEFAULT) [[ "$value" == mpv || "$value" == vlc ]] && PLAYER_DEFAULT="$value" ;;
+            K20_URL)        k20_url_ok "$value" && API_K20="${value%/}" ;;
+            K20_ANIME_URL)  k20_url_ok "$value" && API_K20_ANIME="${value%/}" ;;
+        esac
     done < "$CONFIG_FILE"
 }
 
+# k20_url_ok <url> -- only a bare http(s) origin: it is spliced into URLs and
+# shell patterns.
+k20_url_ok() {
+    [[ "$1" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]
+}
+
+# Addresses are written only when changed, so a newer default reaches users
+# who never set one.
 save_settings() {
-    printf 'PLAYER_DEFAULT=%s\n' "$PLAYER_DEFAULT" > "$CONFIG_FILE"
+    {
+        printf 'PLAYER_DEFAULT=%s\n' "$PLAYER_DEFAULT"
+        [[ "$API_K20" != "$K20_DEFAULT" ]] && printf 'K20_URL=%s\n' "$API_K20"
+        [[ "$API_K20_ANIME" != "$K20_ANIME_DEFAULT" ]] && printf 'K20_ANIME_URL=%s\n' "$API_K20_ANIME"
+    } > "$CONFIG_FILE"
 }
 
 # Input: name|year|country|provider|slug|poster[|src[|alternatives]]. Output prepends the display column.
@@ -192,6 +213,52 @@ sanitize_field() {
 }
 
 # call_api <url> -- JSON body, cached for an hour; 1 after three failed tries.
+# k20_get <addon-url> [curl options] -- fetch addon JSON. KKPhim ids and the
+# phimapi-* catalogs are answered by KKPhim's own API in the addon's format: K20
+# only relayed them under the same slugs, so old history and favorites still open.
+# Embedded in the preview and search scripts.
+k20_get() {
+    local url="$1" path id slug ep="" page=1 res
+    shift
+    path="${url#*://*/}"
+    path="${path%.json}"
+    case "$path" in
+        meta/*/kkphim:*|stream/*/kkphim:*)
+            id="${path#*/kkphim:}"
+            slug="${id%%:*}"
+            [[ "$id" == *:* ]] && ep="${id#*:}"
+            res=$(curl -fsS -A "$UA" "$@" "$API_KKPHIM/phim/$slug") || return 1
+            if [[ "$path" == stream/* ]]; then
+                jq -c --arg ep "$ep" '{streams: [.episodes[]? | .server_name as $s
+                    | first(.server_data[]? | select(($ep == "" or .slug == $ep) and (.link_m3u8 // "") != ""))
+                    | {name: "KKPhim", title: $s, url: .link_m3u8}]}' <<< "$res"
+            else
+                # Vietsub and dubbed servers list the same episodes: one row per slug.
+                jq -c --arg id "kkphim:$slug" '
+                    (reduce (.episodes[]?.server_data[]? | select((.link_m3u8 // "") != "")) as $e ({seen: {}, list: []};
+                        if .seen[$e.slug] then . else .seen[$e.slug] = true | .list += [{id: "\($id):\($e.slug)", title: $e.name}] end)
+                    ).list as $videos
+                    | .movie | select(.) | {meta: {id: $id, type: "series", name, description: .content, runtime: .time, poster: .poster_url,
+                        country: [.country[]?.name], genres: [.category[]?.name], videos: $videos}}' <<< "$res"
+            fi
+            ;;
+        catalog/*/phimapi-*)
+            id="${path#*/phimapi-}"
+            [[ "$id" == */skip=* ]] && page=$(( ${id#*/skip=} / 24 + 1 ))
+            case "$id" in
+                search/search=*) url="v1/api/tim-kiem?keyword=${id#*=}&limit=24" ;;
+                phim-moi*)       url="danh-sach/phim-moi-cap-nhat-v3?page=$page&limit=24" ;;
+                *)               url="v1/api/danh-sach/${id%%/*}?page=$page&limit=24" ;;
+            esac
+            res=$(curl -fsS -A "$UA" "$@" "$API_KKPHIM/$url") || return 1
+            jq -c '{metas: [(.items // .data.items // [])[] | {id: "kkphim:\(.slug)", type: "series", name,
+                releaseInfo: (.year // "N/A" | tostring),
+                poster: (.poster_url // "" | if . == "" or startswith("http") then . else "https://phimimg.com/" + . end)}]}' <<< "$res"
+            ;;
+        *) curl -fsS -A "$UA" "$@" "$url" ;;
+    esac
+}
+
 call_api() {
     local url="$1" cache_file res attempt
     cache_file="$CACHE/$(hash_url "$url").json"
@@ -201,7 +268,7 @@ call_api() {
         return
     fi
     for attempt in 1 2 3; do
-        res=$(curl -fsS -A "$UA" --connect-timeout 10 --max-time 30 "$url" 2>/dev/null)
+        res=$(k20_get "$url" --connect-timeout 10 --max-time 30 2>/dev/null)
         # K20 answers unknown ids with HTTP 200 and {"meta":null}.
         if jq -e 'type == "object" and (has("error") | not) and ((has("meta") | not) or .meta != null)' <<< "$res" >/dev/null 2>&1; then
             printf '%s\n' "$res" > "$cache_file"
@@ -338,7 +405,7 @@ resolve_k20_stream() {
     K20_HEADERS=()
     # Not cached like call_api (links should not live an hour), but K20 drops
     # requests often enough that one failure must not end playback.
-    json=$(curl -fsS -A "$UA" --connect-timeout 10 --max-time 20 --retry 2 --retry-delay 1 --retry-all-errors "$1" 2>/dev/null) || return 1
+    json=$(k20_get "$1" --connect-timeout 10 --max-time 20 --retry 2 --retry-delay 1 --retry-all-errors 2>/dev/null) || return 1
     list=$(jq -r '.streams[]? | select(.url) | ("\(.name) · \(.title // "")" | gsub("\n"; " · "))' <<< "$json" 2>/dev/null)
     [[ -n "$list" ]] || return 1
     if (( $(wc -l <<< "$list") > 1 )); then
@@ -354,15 +421,13 @@ resolve_k20_stream() {
     [[ "$K20_URL" == http://* || "$K20_URL" == https://* ]]
 }
 
-# kkphim_playlist <k20-playlist-url> -- K20 strips KKPhim ads but also its
+# kkphim_playlist <cdn-playlist-url> -- K20 strips KKPhim ads but also its
 # convertv clips: real scenes under a sponsor text overlay (~25s per episode).
 # Rebuild the playlist from the CDN instead: segments in the playlist's own
 # directory and convertv clips stay, anything else (standalone ads) is dropped.
 # Prints the local playlist path; 1 on any failure so the caller keeps K20's.
 kkphim_playlist() {
-    local raw media body dir host out variant
-    raw=$(sed -n 's/.*[?&]url=\([^&]*\).*/\1/p' <<< "$1")
-    raw=$(printf '%b' "${raw//%/\\x}")
+    local raw="$1" media body dir host out variant
     [[ "$raw" == http://* || "$raw" == https://* ]] || return 1
     body=$(curl -fsS --connect-timeout 10 --max-time 20 "$raw" 2>/dev/null) || return 1
     media="$raw"
@@ -402,7 +467,7 @@ kkphim_playlist() {
             buf = ""; dur = 0
         }
         # Ads are a minute at most; dropping more than is kept means the CDN moved
-        # the movie elsewhere, and the K20 playlist is the safer choice.
+        # the movie elsewhere, and the untouched playlist is the safer choice.
         END { exit kept == 0 || dropped > kept }
     ' <<< "$body" > "$out" || { rm -f "$out"; return 1; }
 
@@ -523,11 +588,11 @@ stream_url() {
     K20_URL=""
     K20_HEADERS=()
     case "$1" in
-        *k-20.xyz/stream/*)
+        "$API_K20"/stream/*|"$API_K20_ANIME"/stream/*|http*/stream/*/kkphim:*)
             resolve_k20_stream "$1" || return 1
-            if [[ "$1" == */kkphim:* && "$K20_URL" == *proxy-playlist.m3u8*url=* ]]; then
+            if [[ "$1" == */kkphim:* ]]; then
                 local playlist
-                # On any CDN failure K20's own (ad-free, convertv-less) playlist plays.
+                # If the rebuild fails, the CDN playlist plays as it is, ads included.
                 if playlist=$(kkphim_playlist "$K20_URL"); then
                     K20_URL="$playlist"
                     K20_HEADERS=()
@@ -761,6 +826,9 @@ create_preview_script() {
 
     cat > "$script" << EOF
 #!/bin/bash
+UA="$UA"
+API_KKPHIM="$API_KKPHIM"
+$(declare -f k20_get)
 IFS='|' read -r _ ten nam _ nguon slug anh src _ <<< "\$1"
 case "\$src" in
     k20anime) api_base="$API_K20_ANIME" ;;
@@ -783,7 +851,7 @@ if [[ -n "\$slug" ]]; then
     if [[ -s "\$detail_cache" ]]; then
         detail_res=\$(cat "\$detail_cache")
     else
-        detail_res=\$(curl -fsS -A "$UA" --max-time 3 "\${api_base}/meta/\${slug}.json" 2>/dev/null)
+        detail_res=\$(k20_get "\${api_base}/meta/\${slug}.json" --max-time 3 2>/dev/null)
         # {"meta":null} is a transient miss; caching it would blank this preview for good.
         jq -e '.meta' <<< "\$detail_res" >/dev/null 2>&1 && printf '%s' "\$detail_res" > "\$detail_cache"
     fi
@@ -1043,6 +1111,9 @@ create_search_script() {
 
     cat > "$script" << EOF
 #!/bin/bash
+UA="$UA"
+API_KKPHIM="$API_KKPHIM"
+$(declare -f k20_get)
 $(declare -f format_movie_items)
 $(declare -f parse_k20_items)
 $(declare -f group_results)
@@ -1050,7 +1121,7 @@ $(declare -f group_results)
 [[ \${#1} -lt 2 ]] && exit 0
 q=\$(jq -rn --arg q "\$1" '\$q|@uri' 2>/dev/null) || exit 0
 tmp=\$(mktemp -d) || exit 0
-# fzf kills this script on every keystroke; stop the curls with it.
+# fzf kills this script on every keystroke; stop the fetches with it.
 trap 'kill \$(jobs -p) 2>/dev/null; rm -rf "\$tmp"' EXIT
 trap 'exit 1' TERM INT
 
@@ -1058,10 +1129,10 @@ trap 'exit 1' TERM INT
 # main addon is queried; anime come from the local index (k20anime_index). Movie and series catalogs overlap and may type the same
 # id differently; the first row per id wins (series first, whose meta always lists
 # the episodes), then one title on several providers becomes one row.
-cats="series/kkphim-series movie/kkphim-movie series/vsmov-series movie/vsmov-movie series/nguonc-series movie/nguonc-movie"
+cats="series/phimapi-search series/vsmov-series movie/vsmov-movie series/nguonc-series movie/nguonc-movie"
 i=0
 for cat in \$cats; do
-    curl -fsS -A "$UA" --max-time 6 "$API_K20/catalog/\$cat/search=\$q.json" -o "\$tmp/\$i" 2>/dev/null &
+    k20_get "$API_K20/catalog/\$cat/search=\$q.json" --max-time 6 > "\$tmp/\$i" 2>/dev/null &
     i=\$((i + 1))
 done
 wait
@@ -1116,7 +1187,7 @@ search() {
 }
 
 new_releases() {
-    fetch_new() { k20_catalog k20 movie/kkphim-movie "$1" "Danh mục: Mới Cập Nhật"; }
+    fetch_new() { k20_catalog k20 series/phimapi-phim-moi "$1"; }
     show_paginated_list "Phim mới" fetch_new
 }
 
@@ -1142,7 +1213,9 @@ browse_catalog() {
 kham_pha() {
     local chon name src cat
     while true; do
-        chon=$( { printf '%s\n' "${I_NEW} Phim mới cập nhật|new|" "${I_ANIME} Anime mới cập nhật|anime|"; k20_catalogs; } \
+        chon=$( { printf '%s\n' "${I_NEW} Phim mới cập nhật|new|" "${I_ANIME} Anime mới cập nhật|anime|" \
+            "KKPhim · Phim bộ|k20|series/phimapi-phim-bo" "KKPhim · Phim lẻ|k20|series/phimapi-phim-le" \
+            "KKPhim · Hoạt hình|k20|series/phimapi-hoat-hinh" "KKPhim · TV shows|k20|series/phimapi-tv-shows"; k20_catalogs; } \
             | fzf "${FZF_OPTS[@]}" --delimiter='|' --with-nth='{1}' --prompt="Khám phá > " --height=50% \
                 --header="Enter mở · Esc quay lại ") || return
         IFS='|' read -r name src cat <<< "$chon"
@@ -1179,7 +1252,7 @@ continue_watching() {
             enter)
                 if [[ "$slug" == */* ]]; then
                     src=k20
-                    [[ "$url" == *anime.k-20.xyz* ]] && src=k20anime
+                    [[ "$url" == "$API_K20_ANIME"/* ]] && src=k20anime
                     # Titles are "<name> - <episode>".
                     watch_episode "$slug" "${title% - *}" "$src"
                 else
@@ -1259,9 +1332,32 @@ clear_cache() {
     sleep 1
 }
 
+# edit_k20_url <var> <default> -- type a new addon address (empty = default).
+edit_k20_url() {
+    local -n target="$1"
+    local value rc
+    # No items: Enter exits 1 with the query printed; Esc exits 130 and cancels.
+    value=$(printf '' | fzf "${FZF_OPTS[@]}" --print-query --query="$target" --height=40% \
+        --prompt="Địa chỉ > " --header="Gõ địa chỉ mới (vd. https://sc.k-20.xyz) · để trống = mặc định · Esc hủy")
+    rc=$?
+    (( rc == 130 )) && return
+    value="${value%%$'\n'*}"
+    [[ -z "$value" ]] && value="$2"
+    if ! k20_url_ok "$value"; then
+        show_error "Địa chỉ không hợp lệ: chỉ nhận https://tên-miền"
+        return
+    fi
+    target="${value%/}"
+    save_settings
+    # Cached JSON belongs to the old address.
+    rm -f "$CACHE"/*.json "$ANIME_INDEX"
+}
+
 settings() {
     local chon
     local menu="${I_PLAYER} Trình phát|player
+${I_BROWSE} Địa chỉ K20: ${API_K20}|k20
+${I_ANIME} Địa chỉ K20 Anime: ${API_K20_ANIME}|k20anime
 ${I_DIR} Mở thư mục tải về|folder
 ${I_CACHE} Xóa cache|cache"
 
@@ -1272,6 +1368,8 @@ ${I_CACHE} Xóa cache|cache"
 
     case "${chon#*|}" in
         player)        select_player ;;
+        k20)           edit_k20_url API_K20 "$K20_DEFAULT" ;;
+        k20anime)      edit_k20_url API_K20_ANIME "$K20_ANIME_DEFAULT" ;;
         folder)        xdg-open "$DL" >/dev/null 2>&1 & ;;
         cache)         clear_cache ;;
     esac

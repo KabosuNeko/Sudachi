@@ -262,7 +262,7 @@ esac'
 test_kkphim_playlist() {
     local bin out
     bin=$(kkphim_cdn)
-    out=$(PATH="$bin:$PATH" kkphim_playlist "https://sc.k-20.xyz/proxy-playlist.m3u8?url=https%3A%2F%2Fcdn.test%2Fep%2Findex.m3u8&referer=x") || return 1
+    out=$(PATH="$bin:$PATH" kkphim_playlist "https://cdn.test/ep/index.m3u8") || return 1
     assert_eq $'#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:8\n#EXT-X-DISCONTINUITY\n#EXTINF:6.8,\nhttps://cdn.test/ep/3500kb/hls/movie1.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:3.6,\nhttps://cdn.test/ep/3500kb/hls/convertv9/clip1.ts\n#EXT-X-KEY:METHOD=NONE\n#EXT-X-DISCONTINUITY\n#EXTINF:4.0,\nhttps://cdn.test/ep/3500kb/hls/movie2.ts\n#EXT-X-ENDLIST' \
         "$(cat "$out")" "ads dropped with their tags, convertv kept, URIs absolute" || return 1
 
@@ -278,11 +278,11 @@ test_kkphim_playlist() {
     # Movie moved to another directory: everything but convertv would be dropped.
     local moved
     moved=$(fake_bin curl 'printf "%s\n" "#EXTM3U" "#EXTINF:6.0," "/elsewhere/movie1.ts" "#EXTINF:6.0," "/elsewhere/movie2.ts" "#EXTINF:3.0," "convertv9/c.ts" "#EXT-X-ENDLIST"')
-    if PATH="$moved:$PATH" kkphim_playlist "https://sc.k-20.xyz/proxy-playlist.m3u8?url=https%3A%2F%2Fcdn.test%2Fep%2Fhls%2Findex.m3u8"; then
-        echo "a rebuild that drops more than it keeps must fall back to K20" >&2; return 1
+    if PATH="$moved:$PATH" kkphim_playlist "https://cdn.test/ep/hls/index.m3u8"; then
+        echo "a rebuild that drops more than it keeps must be refused" >&2; return 1
     fi
 
-    if PATH="$bin:$PATH" kkphim_playlist "https://sc.k-20.xyz/proxy-playlist.m3u8?url=--exec%3Dx"; then
+    if PATH="$bin:$PATH" kkphim_playlist "--exec=x"; then
         echo "non-http upstream URL must be refused" >&2; return 1
     fi
 }
@@ -290,17 +290,45 @@ test_kkphim_playlist() {
 test_stream_url_kkphim() {
     local bin
     bin=$(kkphim_cdn)
-    resolve_k20_stream() { K20_URL="https://sc.k-20.xyz/proxy-playlist.m3u8?url=https%3A%2F%2Fcdn.test%2Fep%2Findex.m3u8"; K20_HEADERS=("Referer: x"); }
+    resolve_k20_stream() { K20_URL="https://cdn.test/ep/index.m3u8"; K20_HEADERS=("Referer: x"); }
     PATH="$bin:$PATH" stream_url "https://sc.k-20.xyz/stream/series/kkphim:a:tap-1.json" || return 1
     assert_contains "$K20_URL" "$CACHE/playlists/kkphim-" "KKPhim plays the local playlist" || return 1
     assert_eq 0 "${#K20_HEADERS[@]}" "CDN needs no K20 headers" || return 1
 
     PATH="$bin:$PATH" stream_url "https://sc.k-20.xyz/stream/series/vsmov:a:tap-1.json" || return 1
-    assert_contains "$K20_URL" "proxy-playlist.m3u8" "other providers keep K20's playlist" || return 1
+    assert_eq "https://cdn.test/ep/index.m3u8" "$K20_URL" "other providers keep their playlist" || return 1
 
     bin=$(fake_bin curl 'exit 7')
     PATH="$bin:$PATH" stream_url "https://sc.k-20.xyz/stream/series/kkphim:a:tap-1.json" || return 1
-    assert_contains "$K20_URL" "proxy-playlist.m3u8" "CDN failure falls back to K20" || return 1
+    assert_eq "https://cdn.test/ep/index.m3u8" "$K20_URL" "a failed rebuild plays the CDN playlist" || return 1
+}
+
+test_k20_get_kkphim() {
+    local bin out
+    bin=$(fake_bin curl 'url=${@: -1}
+case "$url" in
+    https://phimapi.com/phim/ps) cat <<JSON
+{"movie":{"name":"PS","time":"25 phút","country":[{"name":"Nhật Bản"}],"category":[]},"episodes":[
+ {"server_name":"Vietsub","server_data":[{"name":"Tập 01","slug":"tap-01","link_m3u8":"https://c/v1.m3u8"}]},
+ {"server_name":"Lồng Tiếng","server_data":[{"name":"Tập 01","slug":"tap-01","link_m3u8":"https://c/l1.m3u8"},{"name":"Tập 02","slug":"tap-02","link_m3u8":""}]}]}
+JSON
+    ;;
+    "https://phimapi.com/v1/api/tim-kiem?keyword=ph%C3%A1p&limit=24") echo "{\"data\":{\"items\":[{\"name\":\"PS\",\"slug\":\"ps\",\"year\":2026}]}}" ;;
+    "https://phimapi.com/danh-sach/phim-moi-cap-nhat-v3?page=3&limit=24") echo "{\"items\":[{\"name\":\"New\",\"slug\":\"n\",\"poster_url\":\"upload/n.jpg\"}]}" ;;
+    *) exit 6 ;;
+esac')
+    local PATH="$bin:$PATH" b="https://sc.k-20.xyz"
+    out=$(k20_get "$b/meta/series/kkphim:ps.json") || return 1
+    assert_eq '[["kkphim:ps:tap-01","Tập 01"]]' "$(jq -c '[.meta.videos[] | [.id, .title]]' <<< "$out")" "one row per episode, linkless ones dropped" || return 1
+    out=$(k20_get "$b/stream/series/kkphim:ps:tap-01.json") || return 1
+    assert_eq '[["Vietsub","https://c/v1.m3u8"],["Lồng Tiếng","https://c/l1.m3u8"]]' "$(jq -c '[.streams[] | [.title, .url]]' <<< "$out")" "every version of the episode" || return 1
+    assert_eq "PS|2026|N/A|kkphim|series/kkphim:ps|" "$(parse_k20_items "$(k20_get "$b/catalog/series/phimapi-search/search=ph%C3%A1p.json")")" "search" || return 1
+    out=$(k20_get "$b/catalog/series/phimapi-phim-moi/skip=48.json")
+    assert_contains "$out" "kkphim:n" "skip becomes a page" || return 1
+    assert_contains "$out" "https://phimimg.com/upload/n.jpg" "bare poster path made absolute" || return 1
+    if k20_get "$b/meta/series/vsmov:x.json"; then echo "other providers still need K20" >&2; return 1; fi
+    bin=$(fake_bin curl 'echo "{\"status\":false}"')
+    assert_eq "" "$(PATH="$bin:$PATH" k20_get "$b/meta/series/kkphim:gone.json")" "an error body is not a title" || return 1
 }
 
 test_nguonc_proxy() {
@@ -397,19 +425,19 @@ test_preview_script() {
     bin=$(fake_bin curl 'echo "{\"meta\":{\"runtime\":\"76 phút\",\"genres\":[\"Hài\",\"Nhạc\"],\"description\":\"<p>Dòng một</p>\nDòng hai\"}}"')
     p=$(create_preview_script) || return 1
     # Search rows carry a 9th field (source alternatives) that must not leak into src.
-    row=$(format_movie_items <<< "Bocchi|2024|N/A|kkphim|series/kkphim:bocchi||k20|series/kkphim:bocchi~Bocchi^series/nguonc:b~B")
+    row=$(format_movie_items <<< "Bocchi|2024|N/A|vsmov|series/vsmov:bocchi||k20|series/vsmov:bocchi~Bocchi^series/nguonc:b~B")
     out=$(PATH="$bin:$PATH" TERM=dumb FZF_PREVIEW_COLUMNS=60 "$p" "$row" | sed 's/\x1b\[[0-9;]*m//g')
     assert_contains "$out" "Năm: 2024" "year" || return 1
-    assert_contains "$out" "Nguồn: kkphim" "provider" || return 1
+    assert_contains "$out" "Nguồn: vsmov" "provider" || return 1
     assert_contains "$out" "Thời lượng: 76 phút" "runtime" || return 1
     assert_contains "$out" "Thể loại: Hài, Nhạc" "genres" || return 1
     assert_contains "$out" "Dòng một Dòng hai" "description without tags" || return 1
-    [[ -s "$CACHE/desc/k20-series_kkphim:bocchi.json" ]] || { echo "meta not cached under a flat name" >&2; return 1; }
+    [[ -s "$CACHE/desc/k20-series_vsmov:bocchi.json" ]] || { echo "meta not cached under a flat name" >&2; return 1; }
 
     bin=$(fake_bin curl 'echo "{\"meta\":null}"')
-    row=$(format_movie_items <<< "X|2024|N/A|kkphim|series/kkphim:missing||k20")
+    row=$(format_movie_items <<< "X|2024|N/A|vsmov|series/vsmov:missing||k20")
     PATH="$bin:$PATH" TERM=dumb "$p" "$row" >/dev/null
-    [[ ! -e "$CACHE/desc/k20-series_kkphim:missing.json" ]] || { echo "null meta cached" >&2; return 1; }
+    [[ ! -e "$CACHE/desc/k20-series_vsmov:missing.json" ]] || { echo "null meta cached" >&2; return 1; }
 }
 
 test_vlc_plugin_check() {
@@ -553,14 +581,15 @@ test_watch_episode_list() {
 test_search_script() {
     local bin s out
     # Each catalog answers with one row named after itself plus one shared slug.
-    bin=$(fake_bin curl 'for a; do case "$a" in */catalog/*) url=$a ;; esac; [[ $prev == -o ]] && out=$a; prev=$a; done
+    bin=$(fake_bin curl 'url=${@: -1}
+[[ $url == https://phimapi.com/* ]] && { echo "{\"data\":{\"items\":[{\"name\":\"KK\",\"slug\":\"kk\"},{\"name\":\"Dup\",\"slug\":\"dup\"}]}}"; exit; }
 id=${url#*/catalog/}; id=${id%%/search=*}
-echo "{\"metas\":[{\"id\":\"p:${id//\//-}\",\"type\":\"series\",\"name\":\"$id\"},{\"id\":\"kkphim:dup\",\"type\":\"series\",\"name\":\"Dup\"}]}" > "$out"')
+echo "{\"metas\":[{\"id\":\"p:${id//\//-}\",\"type\":\"series\",\"name\":\"$id\"},{\"id\":\"kkphim:dup\",\"type\":\"series\",\"name\":\"Dup\"}]}"')
     printf '%s\n' "Bocchi Anime|N/A|N/A|animevietsub|series/animevietsub:b|" "Other|N/A|N/A|animevietsub|series/animevietsub:o|" > "$ANIME_INDEX"
     s=$(create_search_script) || return 1
     out=$(PATH="$bin:$PATH" "$s" "BOCCHI" | cut -d'|' -f2,6,8)
-    assert_eq $'series/kkphim-series|series/p:series-kkphim-series|k20\nDup|series/kkphim:dup|k20' "$(head -2 <<< "$out")" "listed order, tagged" || return 1
-    assert_eq 8 "$(wc -l <<< "$out")" "six catalogs, one deduplicated shared row, one anime match" || return 1
+    assert_eq $'KK|series/kkphim:kk|k20\nDup|series/kkphim:dup|k20' "$(head -2 <<< "$out")" "listed order, tagged" || return 1
+    assert_eq 7 "$(wc -l <<< "$out")" "KKPhim and four K20 catalogs, one deduplicated shared row, one anime match" || return 1
     assert_eq "Bocchi Anime|series/animevietsub:b|k20anime" "$(tail -1 <<< "$out")" "anime index matched case-insensitively, tagged k20anime" || return 1
     assert_eq "" "$(PATH="$bin:$PATH" "$s" "b")" "one-letter query ignored" || return 1
     assert_eq 0 "$(PATH="$bin:$PATH" "$s" "  " | grep -c animevietsub)" "blank query lists no anime" || return 1
@@ -721,6 +750,38 @@ test_save_settings() {
     assert_eq "vlc" "$PLAYER_DEFAULT" "round trip" || return 1
 }
 
+test_k20_address_config() {
+    printf '%s\n' 'K20_URL=https://new.k20.test/' 'K20_ANIME_URL=javascript:alert(1)' > "$CONFIG_FILE"
+    load_settings
+    assert_eq "https://new.k20.test" "$API_K20" "valid address loaded, trailing slash dropped" || return 1
+    assert_eq "$K20_ANIME_DEFAULT" "$API_K20_ANIME" "invalid address ignored" || return 1
+
+    save_settings
+    assert_eq $'PLAYER_DEFAULT=mpv\nK20_URL=https://new.k20.test' "$(cat "$CONFIG_FILE")" "only changed addresses are written" || return 1
+
+    resolve_k20_stream() { K20_URL="https://cdn.test/a.m3u8"; K20_HEADERS=(); }
+    stream_url "https://new.k20.test/stream/series/vsmov:a:1.json" || { echo "configured address not recognised" >&2; return 1; }
+    if stream_url "https://sc.k-20.xyz/stream/series/vsmov:a:1.json"; then
+        echo "old address is no longer a K20 endpoint" >&2; return 1
+    fi
+
+    fzf() { cat > /dev/null; return 130; }
+    edit_k20_url API_K20 "$K20_DEFAULT"
+    assert_eq "https://new.k20.test" "$API_K20" "Esc keeps the address" || return 1
+    fzf() { cat > /dev/null; echo "https://other.k20.test"; return 1; }
+    : > "$CACHE/old.json"
+    edit_k20_url API_K20 "$K20_DEFAULT"
+    assert_eq "https://other.k20.test" "$API_K20" "typed address applied" || return 1
+    [[ ! -e "$CACHE/old.json" ]] || { echo "cache of the old address left" >&2; return 1; }
+    fzf() { cat > /dev/null; echo ""; return 1; }
+    edit_k20_url API_K20 "$K20_DEFAULT"
+    assert_eq "$K20_DEFAULT" "$API_K20" "empty input restores the default" || return 1
+    assert_eq "PLAYER_DEFAULT=mpv" "$(cat "$CONFIG_FILE")" "default not written" || return 1
+    show_error() { echo "ERR $1"; }
+    fzf() { cat > /dev/null; echo "file:///etc/passwd"; return 1; }
+    assert_contains "$(edit_k20_url API_K20 "$K20_DEFAULT")" "không hợp lệ" "non-http address refused" || return 1
+}
+
 test_clear_cache() {
     mkdir -p "$CACHE/desc" "$CACHE/downloads" "$CONF/cache/segments"
     : > "$CACHE/api.json"
@@ -847,6 +908,7 @@ TESTS=(
     resolve_k20_stream
     kkphim_playlist
     stream_url_kkphim
+    k20_get_kkphim
     nguonc_proxy
     stream_url_nguonc
     play_video_mpv
@@ -873,6 +935,7 @@ TESTS=(
     favorites
     load_settings
     save_settings
+    k20_address_config
     clear_cache
     check_dependencies_fzf_version
     check_dependencies_missing

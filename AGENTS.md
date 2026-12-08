@@ -2,7 +2,7 @@
 
 ## What this is
 
-A single Bash script (`sudachi.sh`) — Vietnamese-subtitled movie/TV/anime player using `fzf` (UI) and `mpv`/`vlc` (playback). All content comes from the K20 Stremio addons.
+A single Bash script (`sudachi.sh`) — Vietnamese-subtitled movie/TV/anime player using `fzf` (UI) and `mpv`/`vlc` (playback). Content comes from KKPhim's API and the K20 Stremio addons.
 
 ## Running
 
@@ -40,12 +40,18 @@ the preview window uses `noinfo` so its scroll counter does not cover the title)
 | `notify-send` | Desktop notifications |
 | `python3` | Local proxy for NguonC only (stdlib; see below) |
 
-## Source: K20 addons
+## Sources: KKPhim API and K20 addons
+
+KKPhim is asked directly (`https://phimapi.com`, `API_KKPHIM`), because
+`sc.k-20.xyz` lost its DNS record in December 2026. `k20_get` sits under every addon fetch: `meta|stream/*/kkphim:<slug>[:<ep>]` and
+the made-up catalogs `series/phimapi-{search,phim-moi,phim-bo,phim-le,hoat-hinh,tv-shows}` go to
+KKPhim and come back in addon JSON. Ids are the ones K20 used, so old history and favorites work.
+These catalogs have no Ctrl+G filters. VSMov and NguonC still need K20.
 
 Stremio addon protocol, called directly (no plugin system):
 
 - `k20` → `https://sc.k-20.xyz`: KKPhim, VSMov, NguonC, STP, CLBPX catalogs. Search
-  queries the KKPhim/VSMov/NguonC series+movie catalogs in parallel, keeps the first row per
+  queries KKPhim and the VSMov/NguonC series+movie catalogs in parallel, keeps the first row per
   id (series catalogs come first; their meta always lists episodes), then `group_results`
   merges one title found on several providers into one row (same year + any `" / "` part of
   the name, lowercased, without `(Vietsub)`/`(Lồng Tiếng)`/`(Thuyết Minh)` and punctuation).
@@ -63,12 +69,10 @@ Stremio addon protocol, called directly (no plugin system):
   Bộ") return an empty stream list from K20 itself.
 
 Both answer 404 to curl's default User-Agent: every request sends `-A Sudachi` (`UA`).
-K20 strips ads server-side but for KKPhim it also drops the `convertv*` clips (real scenes
-under a sponsor text overlay, ~25s per episode). So `stream_url` rebuilds KKPhim playlists
-itself (`kkphim_playlist`): it takes the CDN URL from K20's `proxy-playlist.m3u8?url=`,
-keeps segments in the playlist's own directory plus `convertv*/`, drops everything else
+K20 strips ads server-side; KKPhim's CDN playlists carry them. `stream_url` rebuilds KKPhim
+playlists (`kkphim_playlist`): it keeps segments in the playlist's own directory plus `convertv*/`, drops everything else
 (standalone ads such as `/v9/<hash>/segment_*.ts`) with their tags, absolutizes URIs and
-writes `$CACHE/playlists/kkphim-<md5>.m3u8`. Any failure falls back to K20's playlist, and so
+writes `$CACHE/playlists/kkphim-<md5>.m3u8`. Any failure falls back to the CDN playlist, ads included, and so
 does a rebuild that drops more seconds than it keeps (the CDN moved the movie elsewhere).
 convertv clips restart their timestamps, so in a plain playlist mpv's clock reads 0:0x
 inside them and a relative seek there lands near the start of the episode. Hence
@@ -130,14 +134,19 @@ Tải về, Cài đặt. The main loop `case` matches labels by substring; an em
 - Xem tiếp (`continue_watching`): history newest first with "N phút/giờ/ngày trước"; Enter opens
   the episode list (name = title without its last `" - <episode>"`, src from the URL host),
   Ctrl+D removes the row; rows from before K20 (slug without `/`) play their URL directly.
-- Cài đặt: Trình phát, Mở thư mục tải về, Xóa cache.
+- Cài đặt: Trình phát, Địa chỉ K20, Địa chỉ K20 Anime, Mở thư mục tải về, Xóa cache.
 - No list shows row numbers; hidden columns carry what a choice needs (e.g. the stream
   index after a tab in `resolve_k20_stream`).
 
 ## Runtime config
 
 `~/.config/sudachi/`:
-- `config` — `PLAYER_DEFAULT` (mpv/vlc). Keys from older versions are ignored.
+- `config` — `PLAYER_DEFAULT` (mpv/vlc), `K20_URL`, `K20_ANIME_URL` (bare http(s) origins checked by
+  `k20_url_ok`; written only when they differ from `K20_DEFAULT`/`K20_ANIME_DEFAULT`, so a newer
+  default reaches everyone else; Cài đặt edits them via `edit_k20_url`, which also drops the JSON
+  cache). K20 has already lost a domain once (`sc.k-20.xyz` stopped resolving). Endpoint matching
+  in `stream_url` / `continue_watching` uses these variables, never a hardcoded host. Keys from
+  older versions are ignored.
 - `history.log` (`timestamp|title|slug|url|ep`), `favorites.log` (`timestamp|title|slug|||src`),
   `progress.log` (`slug|ep`) — pipe-delimited; `sanitize_field` cleans display fields.
 
@@ -156,5 +165,5 @@ drops finished/dead downloads (`download_running`) with their logs, and removes 
   under `$CACHE/` with values baked in at creation time; helpers are embedded with
   `declare -f` (`format_movie_items`, `parse_k20_items`) and must stay self-contained.
 - **All UI text is Vietnamese**; English only in code comments.
-- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (46 cases,
+- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (48 cases,
   stubs via `fake_bin`). CI runs `bash -n`, `shellcheck -S warning` (both files) and the suite.

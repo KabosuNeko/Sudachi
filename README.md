@@ -10,12 +10,12 @@
   <a href="#c%C3%A0i-%C4%91%E1%BA%B7t"><img src="https://img.shields.io/badge/shell-bash-89e051.svg" alt="Bash" /></a>
 </p>
 
-Trình phim/TV/anime phụ đề Việt chạy thẳng trong terminal: tìm phim, chọn tập, phát bằng `mpv`/`vlc`, tải tập về máy. Nguồn phim lấy từ addon K20 (đã lọc quảng cáo sẵn).
+Trình phim/TV/anime phụ đề Việt chạy thẳng trong terminal: tìm phim, chọn tập, phát bằng `mpv`/`vlc`, tải tập về máy. Nguồn phim lấy từ KKPhim và các addon K20, đã lọc quảng cáo.
 
 ## Điểm chính
 
-- **Nguồn K20**: KKPhim, VSMov, NguonC (tìm kiếm gộp) và AnimeVietsub; quảng cáo đã được K20 lọc trên server
-- **Duyệt và lọc**: mọi danh mục của K20, lọc theo danh mục, thể loại, quốc gia, năm
+- **Nhiều nguồn**: KKPhim (gọi thẳng), VSMov, NguonC và AnimeVietsub (qua K20); tìm kiếm gộp, lọc quảng cáo
+- **Duyệt và lọc**: danh mục KKPhim và K20; danh mục K20 lọc theo danh mục, thể loại, quốc gia, năm
 - **Tải tập**: `yt-dlp` tải song song nhiều đoạn, thông báo desktop khi xong
 - **Poster trong terminal**: preview bằng `chafa` (Kitty/Sixel)
 - **Lịch sử, yêu thích, xem tiếp**: mở lại đúng tập; `mpv` nhớ chỗ đang xem dở
@@ -84,7 +84,7 @@ sudachi -h             # Trợ giúp
 
 - **Tìm phim**: gõ để tìm trong KKPhim, VSMov, NguonC và danh sách K20 Anime
 - **Xem tiếp**: phim đã xem gần đây kèm tập và thời gian; Enter mở danh sách tập ở đúng tập kế, Ctrl+D xóa
-- **Khám phá**: phim mới, anime mới và mọi danh mục của K20; trong danh sách bấm **Ctrl+G** để lọc theo thể loại, quốc gia, năm
+- **Khám phá**: phim mới, anime mới, danh mục KKPhim và K20; trong danh mục K20 bấm **Ctrl+G** để lọc theo thể loại, quốc gia, năm
 - **Yêu thích**, **Tải về**, **Cài đặt**
 
 Esc luôn quay lại màn trước; Esc ở menu chính để thoát.
@@ -104,18 +104,19 @@ Tự tạo tại `~/.config/sudachi/`:
 
 | File | Nội dung |
 |---|---|
-| `config` | Trình phát (`PLAYER_DEFAULT=mpv` hoặc `vlc`) |
+| `config` | Trình phát (`PLAYER_DEFAULT=mpv` hoặc `vlc`); địa chỉ addon nếu K20 đổi tên miền (`K20_URL=`, `K20_ANIME_URL=`, sửa được trong Cài đặt) |
 | `history.log` · `favorites.log` · `progress.log` | Lịch sử xem, yêu thích, tập đang xem dở |
 | `~/.cache/sudachi/` | Cache API, poster và log tải (`Cài đặt → Xóa cache` để dọn, kể cả các lượt tải đã xong) |
 
 ## Nguồn phim
 
-Toàn bộ phim lấy từ hai addon Stremio của K20, gọi thẳng qua HTTP:
+Phim lấy từ API của KKPhim và hai addon Stremio của K20:
 
-- **K20** (`sc.k-20.xyz`): KKPhim, VSMov, NguonC, STP, CLBPX. Tìm kiếm hỏi cùng lúc KKPhim, VSMov và NguonC; cùng một phim ở nhiều kho chỉ hiện một dòng kèm danh sách kho, ví dụ `[kkphim, nguonc]`, và khi mở sẽ hỏi chọn nguồn.
+- **KKPhim** (`phimapi.com`): gọi thẳng, vẫn chạy khi K20 chết.
+- **K20** (`sc.k-20.xyz`, mất tên miền từ 12/2026): VSMov, NguonC, STP, CLBPX. Tìm kiếm hỏi cùng lúc KKPhim, VSMov và NguonC; cùng một phim ở nhiều kho chỉ hiện một dòng kèm danh sách kho, ví dụ `[kkphim, nguonc]`, và khi mở sẽ hỏi chọn nguồn.
 - **K20 Anime** (`anime.k-20.xyz`): AnimeVietsub, dùng cho mục Anime và Duyệt. Addon này không tự tìm kiếm được, nên Sudachi lưu sẵn danh sách khoảng 250 phim nó đang hiển thị (làm mới mỗi giờ) và tìm trong đó; kết quả có nhãn `[animevietsub]`. Ảnh bìa, thể loại và tóm tắt (tiếng Anh) lấy từ Kitsu vì K20 Anime không có tóm tắt và CDN ảnh của AnimeVietsub hay bị nhà mạng chặn. Nhiều phim cũ K20 Anime không còn link phát.
 
-K20 lọc quảng cáo trên server. Riêng KKPhim, K20 cắt luôn các đoạn `convertv` (cảnh phim thật có chữ tài trợ đè lên, khoảng 25 giây mỗi tập), nên Sudachi tự dựng lại playlist KKPhim: chỉ bỏ quảng cáo, giữ đủ cảnh. Với mpv, Sudachi ghép các đoạn bằng EDL (file dòng thời gian của mpv) nên đồng hồ chạy liền và tua đúng cả trong đoạn `convertv`; đổi lại, mở tập KKPhim chậm hơn vài giây. VLC không đọc được EDL nên tua ngay trong đoạn `convertv` có thể nhảy sai. Không cần ffmpeg hay python. Khi một tập có nhiều bản (Vietsub, Thuyết minh), Sudachi hỏi chọn bản nào.
+K20 lọc quảng cáo trên server. Riêng KKPhim, Sudachi tự dựng lại playlist: bỏ quảng cáo chèn, giữ các đoạn `convertv` (cảnh phim thật có chữ tài trợ đè lên, khoảng 25 giây mỗi tập). Với mpv, Sudachi ghép các đoạn bằng EDL (file dòng thời gian của mpv) nên đồng hồ chạy liền và tua đúng cả trong đoạn `convertv`; đổi lại, mở tập KKPhim chậm hơn vài giây. VLC không đọc được EDL nên tua ngay trong đoạn `convertv` có thể nhảy sai. Không cần ffmpeg hay python. Khi một tập có nhiều bản (Vietsub, Thuyết minh), Sudachi hỏi chọn bản nào.
 
 Các nguồn đều là bên thứ ba và có thể đổi hoặc chết bất cứ lúc nào. Lịch sử và yêu thích từ phiên bản cũ (PhimAPI, VSMov, NguonC tự làm) có thể không mở được nữa; xóa bằng Ctrl+D trong Yêu thích.
 
