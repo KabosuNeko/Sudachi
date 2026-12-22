@@ -72,6 +72,7 @@ Mở sẵn ở tập kế tiếp. <kbd>Enter</kbd> xem, <kbd>Ctrl</kbd> <kbd>Spa
 - **Không quảng cáo**: playlist KKPhim được dựng lại không có đoạn quảng cáo chèn, tua vẫn đúng.
 - **Tải nền**: yt-dlp tải từng tập một (Tải về hiện cả tập đang chờ), đóng terminal vẫn tải tiếp, xong có thông báo.
 - **Preview**: poster ngay trong terminal (chafa, Kitty/Sixel), năm, quốc gia, thời lượng, thể loại, nội dung.
+- **Báo tập mới**: mỗi ngày kiểm tra ngầm phim trong Yêu thích một lần, có tập mới thì báo ở màn hình chính.
 - **Tự phát tập kế**: bật trong Cài đặt; xem hết tập thì mở luôn tập sau, thoát mpv là dừng (chỉ với mpv).
 - **Bản phát ưu tiên**: chọn sẵn Vietsub, Lồng Tiếng hoặc Thuyết Minh để khỏi hỏi mỗi tập.
 
@@ -199,7 +200,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/KabosuNeko/Sudachi/main/
 | Ở đâu | Gì |
 |---|---|
 | `~/.config/sudachi/config` | Trình phát (`PLAYER_DEFAULT=mpv` / `vlc`), bản phát ưu tiên (`VERSION_PREF`), tự phát tập kế (`AUTO_NEXT=1`); đổi trong Cài đặt |
-| `~/.config/sudachi/*.log` | Lịch sử, yêu thích, tập đang xem |
+| `~/.config/sudachi/*.log` | Lịch sử, yêu thích, tập đang xem, số tập của phim yêu thích |
 | `~/.cache/sudachi/` | Cache API, poster, log tải; **Cài đặt > Xóa cache** để dọn |
 | `~/Downloads/Sudachi-Downloaded/` | Phim đã tải |
 

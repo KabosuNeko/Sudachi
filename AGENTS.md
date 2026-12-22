@@ -153,7 +153,7 @@ dim secondary text and fzf's own highlights. fzf >= 0.66 gets `--gutter= ` (else
   `$RUN/notice`, which the `load` event appends to the header. Enter opens (`open_choice`); `--expect` keys open the rest:
   ^L `new_releases` (also `-l`), ^A `anime_mode` (also `-a`), ^B `kham_pha` (the KKPhim and
   NguonC catalogs, `browse_catalog`, ←/→ pages), ^S `favorites` (rows go through
-  `format_movie_items`, so the preview works; ^X removes), ^D `view_downloads` (also `-d`),
+  `format_movie_items`, so the preview works; "N tập mới" stands in the year column; ^X removes), ^D `view_downloads` (also `-d`),
   ^O `settings`, ^X removes a history row (`rewrite_rows`). Esc (130) or an fzf error (2, no terminal) quits.
 - Cài đặt: Trình phát, Bản phát ưu tiên (`select_version_pref`), Tự phát tập kế (`AUTO_NEXT`, off by
   default: `play_episode` goes on while mpv reaches the end of the file, keeping the version), Mở
@@ -173,6 +173,9 @@ dim secondary text and fzf's own highlights. fzf >= 0.66 gets `--gutter= ` (else
   written only when set), `AUTO_NEXT=1`. Keys from older versions (`K20_URL`, ...) are ignored.
 - `history.log` (`timestamp|title|id|episode id|ep`), `favorites.log` (`timestamp|title|id`;
   older rows carry two empty columns and `k20`, which nothing reads), `progress.log` (`id|ep`, plus `|percent` when left unfinished) — pipe-delimited; `sanitize_field` cleans display fields.
+- `new-episodes.log` (`id|episodes when last opened|episodes at the last check`), favorites only:
+  `check_favorites` counts them at most once a day in the background, opening the episode list
+  (`mark_seen`) clears it, and home's header says how many titles have new ones.
 
 `${XDG_CACHE_HOME:-~/.cache}/sudachi/`: `get` JSON per URL md5 (one hour; startup deletes
 older ones; `{"status":false}` and `{"error":…}` answers are never cached), `desc/` posters
@@ -192,5 +195,5 @@ drops finished/dead downloads with their logs, and removes the old
   under `$RUN` (`$CACHE/run/<pid>`; startup removes those of dead processes) with values baked in at creation time; helpers are embedded with
   `declare -f` (`get`, `kkphim_list`, `meta`, ...) and must stay self-contained.
 - **All UI text is Vietnamese**; English only in code comments.
-- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (43 cases,
+- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (59 cases,
   stubs via `fake_bin`). CI runs `bash -n`, `shellcheck -S warning` (both files) and the suite.

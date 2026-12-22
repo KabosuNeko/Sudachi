@@ -1210,6 +1210,44 @@ if [[ "$1" == *"$(cat "$HOME/quit-at")"* ]]; then printf "POS 95\nExiting... (Qu
     assert_eq 2 "$(wc -l < "$HOME/played")" "quitting stops it, in the credits too" || return 1
 }
 
+test_new_episodes() {
+    sleep() { :; }
+    show_error() { :; }
+    fzf() { printf '%s\n' "$@" > "$TEST_HOME/args"; cat > "$TEST_HOME/rows"; return 130; }
+    meta() {
+        echo "$1" >> "$TEST_HOME/asked"
+        jq -nc --argjson n "$(cat "$TEST_HOME/n")" '{videos: [range($n) | {id: "x:\(.)", title: "\(.)"}]}'
+    }
+    echo 3 > "$TEST_HOME/n"
+    add_favorite "A" "kkphim:a"; add_favorite "B" "nguonc:b"
+    check_favorites; wait
+    assert_eq $'kkphim:a|3|3\nnguonc:b|3|3' "$(cat "$NEW_EPS")" "the first check only counts" || return 1
+
+    echo 5 > "$TEST_HOME/n"
+    check_favorites; wait
+    assert_eq 2 "$(wc -l < "$TEST_HOME/asked")" "at most once a day" || return 1
+    touch -d "2 days ago" "$CACHE/favorites-check"
+    check_favorites; wait
+    favorites
+    assert_contains "$(grep '|A|' "$TEST_HOME/rows")" "2 tập mới" "favorites say so" || return 1
+    home </dev/null
+    assert_contains "$(cat "$TEST_HOME/args")" "2 phim yêu thích có tập mới" "home too" || return 1
+
+    watch_episode "kkphim:a" "A" >/dev/null
+    favorites
+    if grep '|A|' "$TEST_HOME/rows" | grep "tập mới"; then echo "opening the title must clear it" >&2; return 1; fi
+    watch_episode "kkphim:zz" "Z" >/dev/null
+    if grep -q zz "$NEW_EPS"; then echo "only favorites are counted" >&2; return 1; fi
+
+    # A title that does not answer keeps its row; a removed one loses it.
+    meta() { return 1; }
+    touch -d "2 days ago" "$CACHE/favorites-check"
+    check_favorites; wait
+    assert_eq "nguonc:b|3|5" "$(grep nguonc:b "$NEW_EPS")" "no answer: unchanged" || return 1
+    remove_favorite "nguonc:b"
+    assert_eq "kkphim:a|5|5" "$(cat "$NEW_EPS")" "removed with the favorite" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1274,6 +1312,7 @@ TESTS=(
     load_settings
     save_settings
     stream_url_ids
+    new_episodes
     clear_cache
     check_dependencies_fzf_version
     check_dependencies_missing

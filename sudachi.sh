@@ -5,6 +5,7 @@ DL="$HOME/Downloads/Sudachi-Downloaded"
 HIST="$CONF/history.log"
 FAV="$CONF/favorites.log"
 PROGRESS="$CONF/progress.log"
+NEW_EPS="$CONF/new-episodes.log"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/sudachi"
 # Scripts and part files of this process; cleanup removes it on exit.
 RUN="$CACHE/run/$$"
@@ -24,7 +25,7 @@ UA="Sudachi"
 SELF_URL="https://raw.githubusercontent.com/KabosuNeko/Sudachi/main/sudachi.sh"
 
 mkdir -p "$CONF" "$DL" "$RUN"
-touch "$HIST" "$FAV" "$PROGRESS"
+touch "$HIST" "$FAV" "$PROGRESS" "$NEW_EPS"
 # Rows saved through the K20 addons (until December 2026) name titles "series/<id>"
 # and episodes by addon URLs ".../stream/series/<id>.json": reduce both to the id.
 if grep -qE '(^|\|)(series|movie)/' "$HIST" "$FAV" "$PROGRESS"; then
@@ -611,7 +612,32 @@ add_favorite() {
 }
 
 remove_favorite() {
-    rewrite_rows "$FAV" 3 "$1"
+    rewrite_rows "$FAV" 3 "$1" && rewrite_rows "$NEW_EPS" 1 "$1"
+}
+
+# mark_seen <id> <episodes> -- a favorite's list was opened: nothing new in it. Rows
+# of NEW_EPS: id|episodes when last opened|episodes at the last check.
+mark_seen() {
+    cut -d'|' -f3 "$FAV" | grep -qxF -- "$1" || return 0
+    rewrite_rows "$NEW_EPS" 1 "$1" "$1|$2|$2"
+}
+
+# check_favorites -- at most once a day, in the background, one title a second:
+# count the episodes of every favorite.
+check_favorites() {
+    local mark="$CACHE/favorites-check"
+    [[ -s "$FAV" && -z "$(find "$mark" -mmin -1440 2>/dev/null)" ]] || return 0
+    touch "$mark"
+    (
+        trap '' HUP
+        cut -d'|' -f3 "$FAV" | while IFS= read -r id; do
+            total=$(episode_rows "$id" | wc -l)
+            (( total > 0 )) || continue
+            seen=$(awk -F'|' -v s="$id" '$1 == s {print $2}' "$NEW_EPS")
+            rewrite_rows "$NEW_EPS" 1 "$id" "$id|${seen:-$total}|$total"
+            sleep 1
+        done
+    ) >/dev/null 2>&1 &
 }
 
 # proc_id <pid> -- "pid start-time", which no later process repeats.
@@ -1034,6 +1060,7 @@ play_episode() {
     return 0
 }
 
+# play_one <same arguments> -- a single episode.
 play_one() {
     local title
     title=$(episode_title "$2" "$3")
@@ -1072,6 +1099,7 @@ watch_episode() {
     local chon phim data marked tap url last_ep pct pos total next continue_header
     local -a dl
     total=$(wc -l <<< "$ds_tap")
+    mark_seen "$id" "$total"
     while true; do
         pos=1
         continue_header=""
@@ -1122,7 +1150,7 @@ watch_episode() {
                 download_episode "${dl[@]}"
                 ;;
             ctrl-f)
-                add_favorite "$ten" "$id" || show_error "Không lưu được yêu thích"
+                add_favorite "$ten" "$id" && mark_seen "$id" "$total" || show_error "Không lưu được yêu thích"
                 ;;
         esac
     done
@@ -1284,7 +1312,7 @@ EOF
 # home [query] -- the main screen: history until two letters are typed, then
 # search results; other screens hang off keys. Esc quits Sudachi.
 home() {
-    local query="${1:-}" search output rc key chon col header
+    local query="${1:-}" search output rc key chon col header new
     local -a arr
     search=$(create_search_script) || { show_error "Không tạo được script tìm kiếm"; return; }
 
@@ -1293,6 +1321,8 @@ home() {
     while true; do
         header="^L mới · ^A anime · ^B khám phá · ^S yêu thích"$'\n'"^D tải về · ^O cài đặt · ^X xóa khỏi lịch sử"
         [[ "$(cat "$CACHE/update-check" 2>/dev/null)" == new ]] && header+=$'\n'"có bản mới: sudachi -u"
+        new=$(awk -F'|' '$3 > $2 + 0' "$NEW_EPS" | wc -l)
+        (( new > 0 )) && header+=$'\n'"$new phim yêu thích có tập mới (^S)"
         [[ -n "$NOTICE" ]] && header+=$'\n'"$NOTICE"
         printf '%s' "$header" > "$RUN/header"
         output=$("$search" "$query" 2>/dev/null | fzf "${FZF_OPTS[@]}" \
@@ -1354,7 +1384,9 @@ favorites() {
     local -a arr
     # Loops so Esc in the episode list (or a ^X) comes back to this list.
     while true; do
-        rows=$(sort -t'|' -k1,1rn "$FAV" | awk -F'|' '$3 != "" { p = $3; sub(/:.*/, "", p); print $2 "||" p "|" $3 "|" }')
+        # The year column says how many episodes are new.
+        rows=$(sort -t'|' -k1,1rn "$FAV" | awk -F'|' 'FILENAME == ARGV[1] { new[$1] = $3 - $2; next }
+            $3 != "" { p = $3; sub(/:.*/, "", p); print $2 "|" (new[$3] > 0 ? new[$3] " tập mới" : "") "|" p "|" $3 "|" }' "$NEW_EPS" -)
         [[ -n "$rows" ]] || { show_error "Chưa có yêu thích"; break; }
         output=$(format_movie_items <<< "$rows" | fzf "${FZF_OPTS[@]}" --delimiter='|' --with-nth='{1}' \
             --prompt="Yêu thích > " --header="^X xóa" --expect=enter,ctrl-x --preview="'$PREVIEW' {}")
@@ -1558,6 +1590,7 @@ esac
 check_dependencies
 check_player
 check_update "${BASH_SOURCE[0]}"
+check_favorites
 # An empty list runs no preview, so the last kitty poster would stay on screen.
 [[ "$TERM" == *kitty* || -n "${KITTY_WINDOW_ID:-}${GHOSTTY_RESOURCES_DIR:-}" ]] \
     && FZF_OPTS+=("--bind=zero:execute-silent(printf '\033_Ga=d,d=A\033\\\\' > /dev/tty)")
