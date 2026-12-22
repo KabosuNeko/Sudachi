@@ -1086,21 +1086,45 @@ q=\$(jq -rn --arg q "\$1" '\$q|@uri')
 tmp=\$(mktemp -d "$RUN/q.XXXXXX") || exit 0
 trap 'rm -rf "\$tmp"' EXIT
 
-# Both sources in parallel; one title on both becomes one row.
-kkphim_list "v1/api/tim-kiem?keyword=\$q&limit=64" 1 --max-time 6 --retry 0 > "\$tmp/k" 2>/dev/null &
-pid_k=\$!
-# NguonC answers 10 titles a page: ask for three.
-for p in 1 2 3; do
-    nguonc_list "films/search?keyword=\$q" "\$p" --max-time 6 --retry 0 > "\$tmp/n\$p" 2>/dev/null &
-    [[ \$p == 1 ]] && pid_n=\$!
+# Both sources in parallel; one title on both becomes one row. A <source>.rc file
+# says that source is done. Everything is redirected: fzf waits for whoever holds
+# its pipe, and a late source goes on alone to fill the cache.
+{
+    kkphim_list "v1/api/tim-kiem?keyword=\$q&limit=64" 1 --max-time 6 --retry 0 > "\$tmp/k"
+    echo \$? > "\$tmp/k.rc"
+} >/dev/null 2>&1 &
+{
+    # NguonC answers 10 titles a page: ask for three.
+    for p in 1 2 3; do
+        nguonc_list "films/search?keyword=\$q" "\$p" --max-time 6 --retry 0 > "\$tmp/n\$p" &
+        [[ \$p == 1 ]] && first=\$!
+    done
+    wait "\$first"
+    rc=\$?
+    wait
+    echo \$rc > "\$tmp/n.rc"
+} >/dev/null 2>&1 &
+
+# Once one source has rows to show, the other gets two more seconds.
+wait -n
+for ((i = 0; i < 20; i++)); do
+    [[ -e "\$tmp/k.rc" && -e "\$tmp/n.rc" ]] && break
+    [[ ( -e "\$tmp/k.rc" && -s "\$tmp/k" ) || ( -e "\$tmp/n.rc" && -s "\$tmp/n1" ) ]] || { wait; break; }
+    sleep 0.1
 done
+
 # home shows the notice under its keys: an empty list may also mean no network.
-down=""
-wait "\$pid_k" || down="KKPhim"
-wait "\$pid_n" || down="\${down:+\$down, }NguonC"
-[[ -n "\$down" ]] && printf '\nkhông kết nối được %s' "\$down" > "$RUN/notice"
-wait
-cat "\$tmp/k" "\$tmp/n1" "\$tmp/n2" "\$tmp/n3" | group_results | format_movie_items
+rows=()
+for s in k:KKPhim n:NguonC; do
+    if ! rc=\$(cat "\$tmp/\${s%%:*}.rc" 2>/dev/null); then
+        printf '\n%s chưa trả lời, gõ lại để thử' "\${s#*:}"
+    elif [[ "\$rc" != 0 ]]; then
+        printf '\nkhông kết nối được %s' "\${s#*:}"
+    fi
+done > "$RUN/notice"
+[[ -e "\$tmp/k.rc" ]] && rows+=("\$tmp/k")
+[[ -e "\$tmp/n.rc" ]] && rows+=("\$tmp/n1" "\$tmp/n2" "\$tmp/n3")
+cat /dev/null "\${rows[@]}" | group_results | format_movie_items
 EOF
     chmod +x "$script"
     echo "$script"

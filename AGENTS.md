@@ -70,7 +70,8 @@ the plain ids once (a `sed -i` guarded by a grep). Other K20 ids (VSMov, AnimeVi
 fail in `meta`/`streams`.
 
 Search queries both in parallel (KKPhim `limit=64`, its most; NguonC pages 1-3, 10 titles
-each), then `group_results` merges one title found on both into one
+each); once one has rows the other gets two more seconds, and a later answer only fills the
+cache (home's header says who is missing). Then `group_results` merges one title found on both into one
 row (same year + any `" / "` part of the name, lowercased, without
 `(Vietsub)`/`(Lồng Tiếng)`/`(Thuyết Minh)` and punctuation). `open_choice` asks for the
 provider when a row has several.

@@ -1059,6 +1059,27 @@ test_source_down() {
     assert_eq "ERR Không có kết quả" "$(PATH="$bin:$PATH" browse_catalog P kkphim_list x)" "empty catalog" || return 1
 }
 
+test_search_slow_source() {
+    local bin s out start
+    bin=$(fake_bin curl '[[ ${@: -1} == https://phimapi.com/* ]] && { echo "{\"data\":{\"items\":[{\"name\":\"KK\",\"slug\":\"kk\",\"year\":2024}]}}"; exit; }
+sleep 3.5; [[ ${@: -1} == *page=1 ]] && echo "{\"items\":[{\"name\":\"NC\",\"slug\":\"nc\"}]}" || echo "{\"items\":[]}"')
+    s=$(create_search_script) || return 1
+    start=${EPOCHREALTIME/[.,]/}
+    out=$(PATH="$bin:$PATH" "$s" "naruto" | cut -d'|' -f5)
+    (( ${EPOCHREALTIME/[.,]/} - start < 3200000 )) || { echo "waited for the slow source" >&2; return 1; }
+    assert_eq "kkphim:kk" "$out" "rows of the source that answered" || return 1
+    assert_contains "$(cat "$RUN/notice")" "NguonC chưa trả lời" "the missing one is named" || return 1
+    sleep 1.8
+    out=$(PATH="$bin:$PATH" "$s" "naruto" | cut -d'|' -f5)
+    assert_eq $'kkphim:kk\nnguonc:nc' "$out" "its late answer was cached for the next try" || return 1
+
+    # Nothing to show yet: wait for the slow source however long it takes.
+    bin=$(fake_bin curl '[[ ${@: -1} == https://phimapi.com/* ]] && exit 7
+sleep 2.5; echo "{\"items\":[{\"name\":\"B\",\"slug\":\"b\"}]}"')
+    out=$(PATH="$bin:$PATH" "$s" "bleach" | cut -d'|' -f5 | head -1)
+    assert_eq "nguonc:b" "$out" "a dead source does not cut the live one short" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1100,6 +1121,7 @@ TESTS=(
     browse_catalog
     search_script
     source_down
+    search_slow_source
     handle_cli_args
     self_update
     check_update
