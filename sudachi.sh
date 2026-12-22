@@ -339,6 +339,7 @@ group_results() {
 # resolve_stream <episode id> -- set STREAM_URL/STREAM_HEADERS/STREAM_LABEL. With several
 # versions (Vietsub, Lồng Tiếng, ...) takes the first whose label holds
 # VERSION_PREF, else asks; NO_ASK=1 (background downloads) takes the first.
+STREAM_LABEL=""
 resolve_stream() {
     local list line line_label pick=""
     local -a f
@@ -618,10 +619,11 @@ proc_id() {
     printf '%s %s' "$1" "${f[19]}"
 }
 
-# download_state <log> -- finished, failed, cancelled, running or stopped. <log>.rc holds
-# the exit status, <log>.pid the proc_id of its yt-dlp.
+# download_state <log> -- finished, failed, cancelled, waiting, running or stopped.
+# <log>.rc holds the exit status, <log>.pid the proc_id of its yt-dlp or, followed
+# by "queue", of the shell that will start it.
 download_state() {
-    local id mtime now
+    local pid start kind mtime now
     if [[ -f "$1.rc" ]]; then
         case "$(<"$1.rc")" in
             0)   echo finished ;;
@@ -631,8 +633,11 @@ download_state() {
         return
     fi
     if [[ -f "$1.pid" ]]; then
-        id=$(<"$1.pid")
-        [[ -n "$id" && "$(proc_id "${id%% *}")" == "$id" ]] && { echo running; return; }
+        read -r pid start kind < "$1.pid"
+        if [[ -n "$start" && "$(proc_id "$pid")" == "$pid $start" ]]; then
+            [[ "$kind" == queue ]] && echo waiting || echo running
+            return
+        fi
     elif mtime=$(stat -c %Y "$1" 2>/dev/null); then
         # Rows of earlier versions have no .pid: running if the log moved lately.
         printf -v now '%(%s)T' -1
@@ -643,10 +648,10 @@ download_state() {
 
 # cancel_download <log> -- stop its yt-dlp; the parts stay, so a retry goes on from them.
 cancel_download() {
-    local id i
-    [[ -f "$1.pid" ]] || return 1
-    id=$(<"$1.pid")
-    kill "${id%% *}" 2>/dev/null || return 1
+    local pid kind i
+    read -r pid _ kind 2>/dev/null < "$1.pid"
+    [[ -n "$pid" && "$kind" != queue ]] || return 1
+    kill "$pid" 2>/dev/null || return 1
     for ((i = 0; i < 20; i++)); do
         [[ -f "$1.rc" ]] && return 0
         sleep 0.1
@@ -675,11 +680,22 @@ download_episode() {
         # Closing the terminal must not kill the downloads; yt-dlp inherits this.
         trap '' HUP
         NO_ASK=1
-        local i ok
+        local i ok now file self=$BASHPID  # read here: inside $( ) it is another shell
+        local -a logs
+        printf -v now '%(%s)T' -1
+        touch "$TASKS"
         for ((i = 0; i < ${#items[@]}; i += 2)); do
+            file=$(download_file "${items[i + 1]}")
+            logs[i]="$CACHE/downloads/${now}_$file.log"
+            printf '%s queue' "$(proc_id "$self")" > "${logs[i]}.pid"
+            rewrite_rows "$TASKS" 3 "${logs[i]}" "$(sanitize_field "${items[i + 1]}")|$file|${logs[i]}|${items[i]}"
+        done
+        for ((i = 0; i < ${#items[@]}; i += 2)); do
+            # Removed from the list while it waited.
+            [[ -f "${logs[i]}.pid" ]] || continue
             ok=1
             (( i == 0 )) || stream_url "${items[i]}" >/dev/null 2>&1 || ok=""
-            download_one "${items[i + 1]}" "$ok" "${items[i]}"
+            download_one "${items[i + 1]}" "$ok" "${logs[i]}"
         done
     ) &
     # The downloads own the NguonC proxy now; this shell must not stop it.
@@ -693,11 +709,18 @@ download_episode() {
     sleep 1
 }
 
-# download_one <title> <resolved> <episode id> -- run yt-dlp on STREAM_URL (set by
-# stream_url) and record it in tasks.log (title|file|log|episode id|version); an
-# empty <resolved> records a failed link instead.
+# download_file <title> -- the file name it is saved under.
+download_file() {
+    local name
+    name=$(printf '%s' "$1" | sed 's|[/\\:*?"<>|]| - |g' | tr -s ' ' | sed 's/^ *//;s/ *$//' | tr ' ' '_')
+    printf '%s.mp4' "${name:-sudachi_$(date +%s)}"
+}
+
+# download_one <title> <resolved> <log> -- run yt-dlp on STREAM_URL (set by
+# stream_url); an empty <resolved> records a failed link instead. The log starts
+# with the version, for a retry.
 download_one() {
-    local title="$1" file safe_title log_file h rc out
+    local title="$1" log_file="$3" h rc out
     local -a hdr=()
     for h in "${STREAM_HEADERS[@]}"; do
         hdr+=(--add-header "$h")
@@ -708,16 +731,11 @@ download_one() {
         hdr+=(--enable-file-urls)
     fi
 
-    safe_title=$(printf '%s' "$title" | sed 's|[/\\:*?"<>|]| - |g' | tr -s ' ' | sed 's/^ *//;s/ *$//' | tr ' ' '_')
-    file="${safe_title:-sudachi_$(date +%s)}.mp4"
-    log_file="$CACHE/downloads/$(date +%s)_${file}.log"
-    touch "$TASKS"
-    rewrite_rows "$TASKS" 3 "$log_file" "$(sanitize_field "$title")|$file|$log_file|$3|$(sanitize_field "$STREAM_LABEL")"
-
     if [[ -n "$2" ]]; then
         # -o is a template: a "%" in the path is written "%%".
-        out="$DL/$file"
-        yt-dlp "$src_url" "${hdr[@]}" -N 8 --newline -o "${out//%/%%}" > "$log_file" 2>&1 &
+        out="$DL/$(download_file "$title")"
+        printf 'Bản: %s\n' "$STREAM_LABEL" > "$log_file"
+        yt-dlp "$src_url" "${hdr[@]}" -N 8 --newline -o "${out//%/%%}" >> "$log_file" 2>&1 &
         proc_id $! > "$log_file.pid"
         wait $!
         rc=$?
@@ -750,16 +768,17 @@ view_downloads() {
     local list title file log id label status output key
     while true; do
         list=""
-        [[ -s "$TASKS" ]] && while IFS='|' read -r title file log id label; do
+        [[ -s "$TASKS" ]] && while IFS='|' read -r title file log id; do
             [[ -z "$title" ]] && continue
             case "$(download_state "$log")" in
                 finished)  status=$'\033[32mxong    \033[0m' ;;
                 failed)    status=$'\033[31mlỗi     \033[0m' ;;
                 cancelled) status=$'\033[2mđã hủy  \033[0m' ;;
                 running)   status=$'\033[33mđang tải\033[0m' ;;
+                waiting)   status=$'\033[33mđang chờ\033[0m' ;;
                 *)         status=$'\033[2mđã dừng \033[0m' ;;
             esac
-            list="$status $title|$log|$file|$id|$label|$title"$'\n'"$list"
+            list="$status $title|$log|$file|$id|$title"$'\n'"$list"
         done < "$TASKS"
         [[ -n "$list" ]] || { show_error "Chưa có lượt tải nào"; return; }
 
@@ -770,17 +789,19 @@ view_downloads() {
             --preview='tail -n 25 {2} 2>/dev/null || echo "Không có log"' --preview-window=down,55%,wrap,border-top)
         [[ "$output" == *$'\n'* ]] || return
         key="${output%%$'\n'*}"
-        IFS='|' read -r _ log file id label title <<< "${output#*$'\n'}"
+        IFS='|' read -r _ log file id title <<< "${output#*$'\n'}"
         status=$(download_state "$log")
         case "$key:$status" in
-            enter:finished)     play_file "$DL/$file" ;;
+            enter:finished) play_file "$DL/$file" ;;
             enter:*)        show_error "Tập này chưa tải xong" ;;
             ctrl-r:running) show_error "Tập này đang tải" ;;
+            ctrl-r:waiting) show_error "Tập này đang chờ đến lượt" ;;
             ctrl-r:*)
                 if [[ -z "$id" ]]; then
                     show_error "Lượt tải cũ không ghi lại tập phim, hãy tải từ danh sách tập"
                 else
                     # Same version as before: the parts already there are of that one.
+                    label=$(sed -n '1s/^Bản: //p' "$log" 2>/dev/null)
                     VERSION_PREF="${label:-$VERSION_PREF}" download_episode "$id" "$title" && forget_download "$log"
                 fi
                 ;;
@@ -1353,7 +1374,7 @@ clear_cache() {
     # Finished or dead downloads leave the list together with their logs.
     local log
     [[ -s "$TASKS" ]] && while IFS='|' read -r _ _ log _; do
-        [[ "$(download_state "$log")" == running ]] || forget_download "$log"
+        [[ "$(download_state "$log")" == @(running|waiting) ]] || forget_download "$log"
     done < "$TASKS"
     echo -e "${C_G}Đã xóa ${count} file cache.${C_R}"
     sleep 1

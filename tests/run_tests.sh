@@ -1121,8 +1121,10 @@ test_manage_downloads() {
         [[ -n "$k" ]] && { echo "$k"; head -1 | tee -a "$TEST_HOME/rows"; }
     }
     download_episode "kkphim:x:1" "100% X - Tập 1" >/dev/null
+    log=$(head -1 "$TASKS" | cut -d'|' -f3)
+    for _ in {1..20}; do [[ "$(download_state "$log")" == running ]] && break; sleep 0.1; done
     log=$(cut -d'|' -f3 "$TASKS")
-    assert_eq "100% X - Tập 1|100%_X_-_Tập_1.mp4|$log|kkphim:x:1|KKPhim · Vietsub" "$(cat "$TASKS")" "row" || return 1
+    assert_eq "100% X - Tập 1|100%_X_-_Tập_1.mp4|$log|kkphim:x:1" "$(cat "$TASKS")" "row" || return 1
     assert_contains "$(tail -1 "$TEST_HOME/dl-args")" "/100%%_X_-_Tập_1.mp4" "% escaped in the output template" || return 1
     assert_eq running "$(download_state "$log")" "alive" || return 1
 
@@ -1153,6 +1155,29 @@ test_manage_downloads() {
     assert_eq running "$(download_state "$CACHE/downloads/old.log")" "old row: log just moved" || return 1
     echo "$BASHPID 1" > "$CACHE/downloads/old.log.pid"
     assert_eq stopped "$(download_state "$CACHE/downloads/old.log")" "reused pid is not the download" || return 1
+}
+
+test_download_queue_waiting() {
+    local bin a b c
+    bin=$(fake_bin yt-dlp 'echo "${@: -1}" >> "$HOME/started"; while [[ -d "$HOME" && ! -e "$HOME/go" ]]; do sleep 0.05; done')
+    local PATH="$bin:$PATH"
+    stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); }
+    notify-send() { :; }
+    download_episode "kkphim:x:1" "X - Tập 1" "kkphim:x:2" "X - Tập 2" "kkphim:x:3" "X - Tập 3" >/dev/null
+    assert_eq 3 "$(wc -l < "$TASKS")" "the whole queue is listed at once" || return 1
+    { read -r a; read -r b; read -r c; } < <(cut -d'|' -f3 "$TASKS")
+    assert_eq "running waiting waiting" "$(download_state "$a") $(download_state "$b") $(download_state "$c")" "states" || return 1
+    if cancel_download "$b"; then echo "a waiting row has no yt-dlp to kill: that pid is the queue" >&2; return 1; fi
+
+    forget_download "$b"
+    sleep() { :; }
+    clear_cache >/dev/null
+    assert_eq 2 "$(wc -l < "$TASKS")" "Xóa cache keeps running and waiting ones" || return 1
+    unset -f sleep
+    touch "$HOME/go"
+    wait
+    assert_eq $'X_-_Tập_1.mp4\nX_-_Tập_3.mp4' "$(sed 's|.*/||' "$HOME/started")" "a removed one is skipped" || return 1
+    assert_eq "finished finished" "$(download_state "$a") $(download_state "$c")" "the rest finished" || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -1191,6 +1216,7 @@ TESTS=(
     download_local_playlist
     view_downloads_status
     manage_downloads
+    download_queue_waiting
     vlc_plugin_check
     vlc_notice
     watch_episode_list
