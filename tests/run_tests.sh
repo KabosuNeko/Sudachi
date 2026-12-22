@@ -420,6 +420,8 @@ test_preview_script() {
     assert_contains "$out" $'\nHài, Nhạc\n' "genres" || return 1
     assert_contains "$out" "Dòng một Dòng hai" "description without tags" || return 1
     [[ -s "$CACHE/$(hash_url "$API_KKPHIM/phim/bocchi").json" ]] || { echo "meta not cached" >&2; return 1; }
+    out=$(PATH="$bin:$PATH" TERM=xterm-kitty "$p" "$row")
+    [[ "$out" == *$'\e_Ga=d,d=A\e\\'* ]] || { echo "kitty: a row without a poster must clear the last one" >&2; return 1; }
 }
 
 test_vlc_plugin_check() {

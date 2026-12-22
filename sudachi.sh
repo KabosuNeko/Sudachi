@@ -783,15 +783,17 @@ poster_h=\$(( cols * 18 / 100 ))
 # API values are printed with %s so their backslashes stay text.
 printf '\033[1m%s\033[0m\n' "\$ten"
 
+chafa_fmt="symbols"
+case "\$TERM" in
+    xterm-kitty|kitty*) chafa_fmt="kitty" ;;
+    foot*|contour|mlterm*|yaft*) chafa_fmt="sixel" ;;
+esac
+[[ -n "\$KITTY_WINDOW_ID" || -n "\$GHOSTTY_RESOURCES_DIR" ]] && chafa_fmt="kitty"
+# kitty images outlive the text fzf clears: drop the last poster first, even for a row without one.
+[[ "\$chafa_fmt" == "kitty" ]] && printf '\033_Ga=d,d=A\033\\\\'
+
 # Only http(s) posters: anything else would reach curl as an option.
 if [[ "\$anh" == http* ]] && command -v chafa &>/dev/null; then
-    chafa_fmt="symbols"
-    case "\$TERM" in
-        xterm-kitty|kitty*) chafa_fmt="kitty" ;;
-        foot*|contour|mlterm*|yaft*) chafa_fmt="sixel" ;;
-    esac
-    [[ -n "\$KITTY_WINDOW_ID" || -n "\$GHOSTTY_RESOURCES_DIR" ]] && chafa_fmt="kitty"
-    [[ "\$chafa_fmt" == "kitty" ]] && printf '\033_Ga=d,d=A\033\\\\'
 
     mkdir -p "$CACHE/desc"
     img_cache="$CACHE/desc/\$(hash_url "\$anh").img"
@@ -1293,6 +1295,9 @@ esac
 check_dependencies
 check_player
 check_update "${BASH_SOURCE[0]}"
+# An empty list runs no preview, so the last kitty poster would stay on screen.
+[[ "$TERM" == *kitty* || -n "${KITTY_WINDOW_ID:-}${GHOSTTY_RESOURCES_DIR:-}" ]] \
+    && FZF_OPTS+=("--bind=zero:execute-silent(printf '\033_Ga=d,d=A\033\\\\' > /dev/tty)")
 # One preview script for every list; cleanup removes it on exit.
 PREVIEW=$(create_preview_script) || { show_error "Không tạo được preview"; exit 1; }
 handle_cli_args "$@"
