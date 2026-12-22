@@ -898,6 +898,20 @@ test_temp_files() {
     assert_eq "$alive" "$(ls "$CACHE/run")" "a finished run leaves nothing" || return 1
 }
 
+test_preview_partial_poster() {
+    local bin chafa row="x|A|2024|kkphim|kkphim:a|https://img.test/a.jpg|"
+    # The first download is cut off (curl exits 28 with a part written), the second is whole.
+    bin=$(fake_bin curl 'out=""; for ((i=1; i<=$#; i++)); do [[ "${!i}" == -o ]] && { j=$((i+1)); out="${!j}"; }; done
+[[ -n "$out" ]] || exit 22
+if [[ -e "$HOME/whole" ]]; then printf WHOLE > "$out"; else printf PA > "$out"; exit 28; fi')
+    chafa=$(fake_bin chafa ':')
+    PATH="$bin:$chafa:$PATH" TERM=dumb "$PREVIEW" "$row" >/dev/null
+    assert_eq "" "$(find "$CACHE/desc" -type f)" "a cut-off poster is not cached" || return 1
+    touch "$HOME/whole"
+    PATH="$bin:$chafa:$PATH" TERM=dumb "$PREVIEW" "$row" >/dev/null
+    assert_eq "WHOLE" "$(cat "$CACHE"/desc/*.img)" "a whole one is" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -924,6 +938,7 @@ TESTS=(
     play_video_vlc
     preview_script
     temp_files
+    preview_partial_poster
     download_episode
     download_queue
     download_local_playlist

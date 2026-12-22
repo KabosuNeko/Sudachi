@@ -794,8 +794,9 @@ if [[ "\$anh" == http* ]] && command -v chafa &>/dev/null; then
     mkdir -p "$CACHE/desc"
     img_cache="$CACHE/desc/\$(hash_url "\$anh").img"
     if [[ ! -s "\$img_cache" ]]; then
-        curl -fsS --max-time 4 "\$anh" -o "\$img_cache" 2>/dev/null
-        [[ ! -s "\$img_cache" ]] && rm -f "\$img_cache"
+        # A poster cut off by the timeout (or by fzf) must not stay in the cache.
+        curl -fsS --max-time 4 "\$anh" -o "$RUN/poster.\$\$" 2>/dev/null \
+            && mv "$RUN/poster.\$\$" "\$img_cache"
     fi
 
     if [[ -s "\$img_cache" ]]; then
