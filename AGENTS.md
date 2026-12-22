@@ -44,6 +44,7 @@ the preview window uses `noinfo` so its scroll counter does not cover the title)
 | `chafa` (+ `magick`) | Terminal poster preview |
 | `yt-dlp` | Downloads (`-N 8` concurrent HLS fragments) |
 | `notify-send` | Desktop notifications |
+| `flock` | Locks the logs while `rewrite_rows` replaces them (two windows) |
 | `python3` | Local proxy for NguonC only (stdlib; see below) |
 
 ## Sources: KKPhim and NguonC APIs

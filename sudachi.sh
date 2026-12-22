@@ -526,17 +526,19 @@ stream_url() {
 }
 # rewrite_rows <file> <column> <key> [row] -- drop rows whose column equals key,
 # append row, and replace the file. The temp file sits next to the target so
-# mv stays an atomic rename even when ~/.cache is another filesystem.
-rewrite_rows() {
-    local tmp
-    tmp=$(mktemp "$1.XXXXXX") || return 1
+# mv stays an atomic rename even when ~/.cache is another filesystem. The lock is
+# on the directory, since the file itself is replaced.
+# shortcut: without flock (util-linux) two windows saving at once can lose a row.
+rewrite_rows() (
+    if command -v flock >/dev/null; then flock 9; fi
+    tmp=$(mktemp "$1.XXXXXX") || exit 1
     if ! awk -F'|' -v c="$2" -v k="$3" '$c != k' "$1" > "$tmp"; then
         rm -f "$tmp"
-        return 1
+        exit 1
     fi
     [[ -n "${4:-}" ]] && printf '%s\n' "$4" >> "$tmp"
     mv "$tmp" "$1"
-}
+) 9< "${1%/*}"
 
 # record_history <id> <title> <episode id> [ep] -- rows: timestamp|title|id|episode id|ep.
 record_history() {

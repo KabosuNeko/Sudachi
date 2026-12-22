@@ -940,6 +940,23 @@ exit 7')
     assert_eq 2 "$(grep -c phimapi "$HOME/urls")" "asked again after its playlist failed" || return 1
 }
 
+test_rewrite_rows_two_windows() {
+    command -v flock >/dev/null || return 0
+    local w i
+    for w in a b c; do
+        ( for i in {1..15}; do rewrite_rows "$HIST" 3 "$w$i" "1|T|$w$i|e|1"; done ) &
+    done
+    wait
+    assert_eq 45 "$(wc -l < "$HIST")" "no row lost" || return 1
+
+    # Without flock it still saves.
+    local bin="$TEST_HOME/noflock" t
+    mkdir -p "$bin"
+    for t in awk mktemp mv rm; do ln -s "$(type -P "$t")" "$bin/$t"; done
+    PATH="$bin" rewrite_rows "$HIST" 3 "z" "1|T|z|e|1" || return 1
+    assert_eq 46 "$(wc -l < "$HIST")" "saved without flock" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -988,6 +1005,7 @@ TESTS=(
     home
     watch_episode_cursor
     rewrite_rows_keeps_dir_clean
+    rewrite_rows_two_windows
     record_progress
     favorites
     load_settings
