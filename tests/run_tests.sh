@@ -142,16 +142,16 @@ test_lists() {
 case "$url" in
     "https://phimapi.com/danh-sach/phim-moi-cap-nhat-v3?page=3&limit=24") echo "{\"items\":[{\"name\":\"New\",\"slug\":\"n\",\"poster_url\":\"upload/n.jpg\"}],\"pagination\":{\"currentPage\":3}}" ;;
     "https://phimapi.com/danh-sach/phim-moi-cap-nhat-v3?page=9&limit=24") echo "{\"items\":[{\"name\":\"First\",\"slug\":\"f\"}],\"pagination\":{\"currentPage\":1}}" ;;
-    "https://phimapi.com/v1/api/tim-kiem?keyword=ph%C3%A1p&page=1&limit=24") echo "{\"data\":{\"items\":[{\"name\":\"P|S\",\"slug\":\"ps\",\"year\":2026}]}}" ;;
+    "https://phimapi.com/v1/api/tim-kiem?keyword=ph%C3%A1p&page=1&limit=24") echo "{\"data\":{\"items\":[{\"name\":\"P|S\",\"slug\":\"ps\",\"year\":2026,\"origin_name\":\"A|B~C\"}]}}" ;;
     "https://phim.nguonc.com/api/films/search?keyword=ps&page=1") echo "{\"items\":[{\"name\":\"PS\",\"slug\":\"ps\",\"year\":\"2026\",\"poster_url\":\"\",\"thumb_url\":\"https://i/t.jpg\"}]}" ;;
     *) exit 22 ;;
 esac')
     local PATH="$bin:$PATH"
-    assert_eq "New||kkphim|kkphim:n|https://phimimg.com/upload/n.jpg" "$(kkphim_list danh-sach/phim-moi-cap-nhat-v3 3)" \
+    assert_eq "New||kkphim|kkphim:n|https://phimimg.com/upload/n.jpg|" "$(kkphim_list danh-sach/phim-moi-cap-nhat-v3 3)" \
         "page asked for, bare poster path made absolute" || return 1
     assert_eq "" "$(kkphim_list danh-sach/phim-moi-cap-nhat-v3 9)" "page 1 again means no such page" || return 1
-    assert_eq "P-S|2026|kkphim|kkphim:ps|" "$(kkphim_list "v1/api/tim-kiem?keyword=ph%C3%A1p" 1)" "search, | in a name replaced" || return 1
-    assert_eq "PS|2026|nguonc|nguonc:ps|https://i/t.jpg" "$(nguonc_list "films/search?keyword=ps" 1)" "NguonC, thumb as poster" || return 1
+    assert_eq "P-S|2026|kkphim|kkphim:ps||A/B/C" "$(kkphim_list "v1/api/tim-kiem?keyword=ph%C3%A1p" 1)" "search, | in a name replaced" || return 1
+    assert_eq "PS|2026|nguonc|nguonc:ps|https://i/t.jpg|" "$(nguonc_list "films/search?keyword=ps" 1)" "NguonC, thumb as poster" || return 1
     assert_eq "" "$(nguonc_list films/danh-sach/phim-le 9)" "past the last page (422)" || return 1
 }
 
@@ -1080,6 +1080,32 @@ sleep 2.5; echo "{\"items\":[{\"name\":\"B\",\"slug\":\"b\"}]}"')
     assert_eq "nguonc:b" "$out" "a dead source does not cut the live one short" || return 1
 }
 
+test_group_original_names() {
+    local out
+    out=$(group_results <<'ROWS' | cut -d'|' -f1,3
+Frieren: Pháp Sư (Phần 2)|2026|kkphim|kkphim:f2||Frieren: Beyond Journey's End (Season 2)
+Frieren: Pháp Sư (Phần 1)|2026|kkphim|kkphim:f1||Frieren: Beyond Journey's End (Season 1)
+Siêu Nhân Và Người Dơi|2009|kkphim|kkphim:sb||Superman/Batman: Public Enemies
+Một|2020|kkphim|kkphim:o1||Same Name
+Hai|2020|kkphim|kkphim:o2||Same Name
+Không Năm||kkphim|kkphim:ny||No Year
+Pháp Sư (Phần 1)|2026|nguonc|nguonc:f1||Sousou no Frieren, Frieren: Beyond Journey’s End
+Pháp Sư|2026|nguonc|nguonc:f2||Sousou no Frieren 2nd Season, Frieren: Beyond Journey's End Season 2
+Super Man Batman|2009|nguonc|nguonc:sb||Superman/Batman: Public Enemies
+Pháp Sư Cũ|2019|nguonc|nguonc:f0||Frieren: Beyond Journey's End
+Ba||nguonc|nguonc:ny||No Year
+ROWS
+)
+    assert_eq $'Frieren: Pháp Sư (Phần 2)|kkphim, nguonc
+Frieren: Pháp Sư (Phần 1)|kkphim, nguonc
+Siêu Nhân Và Người Dơi|kkphim, nguonc
+Một|kkphim
+Hai|kkphim
+Không Năm|kkphim
+Pháp Sư Cũ|nguonc
+Ba|nguonc' "$out" "merged by original name, but not across seasons, years, or within a source" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1093,6 +1119,7 @@ TESTS=(
     sanitize_field
     format_movie_items
     group_results
+    group_original_names
     open_choice_source_picker
     lists
     resolve_stream

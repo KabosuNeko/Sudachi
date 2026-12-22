@@ -73,7 +73,8 @@ Search queries both in parallel (KKPhim `limit=64`, its most; NguonC pages 1-3, 
 each); once one has rows the other gets two more seconds, and a later answer only fills the
 cache (home's header says who is missing). Then `group_results` merges one title found on both into one
 row (same year + any `" / "` part of the name, lowercased, without
-`(Vietsub)`/`(Lồng Tiếng)`/`(Thuyết Minh)` and punctuation). `open_choice` asks for the
+`(Vietsub)`/`(Lồng Tiếng)`/`(Thuyết Minh)` and punctuation; else, across sources only, same
+year + season ("Phần N", "Season N", "2nd Season") + any part of the original name). `open_choice` asks for the
 provider when a row has several.
 
 Every request sends `-A Sudachi` (`UA`); NguonC's player refuses curl's default.
@@ -111,8 +112,8 @@ through `get` (fails with curl's exit code, which the list functions pass on), w
 All sources are third-party and can disappear.
 
 Data flow:
-- List rows: `name|year|provider|id|poster[|alternatives]`; search rows add
-  `id~name^id~name` (`group_results`). `format_movie_items` prepends the display column.
+- List rows: `name|year|provider|id|poster|original name`; in search rows `group_results`
+  puts the alternatives `id~name^id~name` in the last field. `format_movie_items` prepends the display column.
 - `watch_episode` turns `meta`'s `videos` into `title|<episode id>`; a movie without videos
   uses the title id. Episode ids are what history stores.
 - `resolve_stream` reads `streams` (several versions: the first whose label holds

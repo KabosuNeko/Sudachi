@@ -74,7 +74,8 @@ save_settings() {
     } > "$CONFIG_FILE"
 }
 
-# List rows are name|year|provider|id|poster[|alternatives]; this prepends the
+# List rows are name|year|provider|id|poster|original name (group_results puts the
+# alternatives, "id~name^id~name", in the last field); this prepends the
 # display column, so fzf shows field 1 and hands back the rest.
 format_movie_items() {
     awk -F'|' '{
@@ -190,7 +191,8 @@ kkphim_list() {
         select(((.pagination // .data.params.pagination).currentPage // $p) == $p)
         | (.items // .data.items)[]?
         | "\(.name | gsub("[|\n]"; "-"))|\(.year // "")|kkphim|kkphim:\(.slug)|\(.poster_url // ""
-            | if . == "" or startswith("http") then . else "https://phimimg.com/" + . end)"' <<< "$body"
+            | if . == "" or startswith("http") then . else "https://phimimg.com/" + . end)|\(
+            .origin_name // "" | gsub("[|\n~^]"; "/"))"' <<< "$body"
 }
 
 # nguonc_list <api path> <page> [curl options] -- list rows; past the last page
@@ -201,7 +203,8 @@ nguonc_list() {
     body=$(get "$API_NGUONC/$1${sep}page=$2" "${@:3}") || return
     jq -r '.items[]?
         | "\(.name | gsub("[|\n]"; "-"))|\(.year // "")|nguonc|nguonc:\(.slug)|\(
-            if (.poster_url // "") != "" then .poster_url else (.thumb_url // "") end)"' <<< "$body"
+            if (.poster_url // "") != "" then .poster_url else (.thumb_url // "") end)|\(
+            .original_name // "" | gsub("[|\n~^]"; "/"))"' <<< "$body"
 }
 
 # meta <id> [curl options] -- {name, description, runtime, poster, country,
@@ -265,12 +268,14 @@ nguonc_streams() {
 
 # group_results -- merge search rows that are one title on both sources: same
 # year and any " / " part of the name, lowercased, without audio tags and
-# punctuation. Adds the alternatives "id~name^id~name" for the source picker.
+# punctuation. Failing that, a row joins one of the other source with the same
+# year, season and original name ("A, B" and "A / B" are several names). Adds the
+# alternatives "id~name^id~name" for the source picker.
 group_results() {
     local -A group_of=()
-    local -a names=() years=() provs=() ids=() posters=() alts=() keys=() words=()
-    local name year provider id poster rest part key g n=0 i
-    while IFS='|' read -r name year provider id poster; do
+    local -a names=() years=() provs=() ids=() posters=() alts=() keys=() okeys=() words=()
+    local name year provider id poster origin rest part key g n=0 i season
+    while IFS='|' read -r name year provider id poster origin; do
         [[ -n "$id" ]] || continue
         name="${name//[~^]/-}"
         keys=()
@@ -289,6 +294,26 @@ group_results() {
         for key in "${keys[@]}"; do
             [[ -n "${group_of[$key]+x}" ]] && { g="${group_of[$key]}"; break; }
         done
+        okeys=()
+        season=1
+        origin="${origin,,}"
+        if [[ "${name,,}" =~ phần\ ([0-9]{1,3}) || "$origin" =~ season\ ([0-9]{1,3}) ]]; then
+            season=$((10#${BASH_REMATCH[1]}))
+        elif [[ "$origin" =~ ([0-9]{1,3})(st|nd|rd|th)\ season ]]; then
+            season=$((10#${BASH_REMATCH[1]}))
+        fi
+        # Without a year too many different titles share a name.
+        [[ -n "$year" && -n "$origin" ]] && while IFS= read -r part; do
+            read -ra words <<< "${part//[[:punct:]]/ }"
+            part="${words[*]}"
+            [[ "$part" =~ \ ?(season\ [0-9]+|[0-9]+(st|nd|rd|th)\ season)$ ]] && part="${part%"${BASH_REMATCH[0]}"}"
+            [[ ${#part} -gt 2 ]] && okeys+=("original $season|$year|$part")
+        done <<< "${origin//[,\/]/$'\n'}"
+        [[ -z "$g" ]] && for key in "${okeys[@]}"; do
+            [[ -n "${group_of[$key]+x}" ]] || continue
+            i="${group_of[$key]}"
+            [[ ", ${provs[i]}, " == *", $provider, "* ]] || { g=$i; break; }
+        done
         if [[ -z "$g" ]]; then
             g=$n
             n=$((n + 1))
@@ -301,6 +326,9 @@ group_results() {
         fi
         for key in "${keys[@]}"; do
             group_of[$key]=$g
+        done
+        for key in "${okeys[@]}"; do
+            [[ -n "${group_of[$key]+x}" ]] || group_of[$key]=$g
         done
     done
     for ((i = 0; i < n; i++)); do
