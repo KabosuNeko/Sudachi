@@ -16,6 +16,7 @@ API_KKPHIM="https://phimapi.com"
 API_NGUONC="https://phim.nguonc.com/api"
 # NguonC's player answers 403 to curl's default User-Agent.
 UA="Sudachi"
+SELF_URL="https://raw.githubusercontent.com/KabosuNeko/Sudachi/main/sudachi.sh"
 
 mkdir -p "$CONF" "$DL" "$CACHE"
 touch "$HIST" "$FAV" "$PROGRESS"
@@ -1028,16 +1029,18 @@ EOF
 # home [query] -- the main screen: history until two letters are typed, then
 # search results; other screens hang off keys. Esc quits Sudachi.
 home() {
-    local query="${1:-}" search output rc key chon col
+    local query="${1:-}" search output rc key chon col header
     local -a arr
     search=$(create_search_script) || { show_error "Không tạo được script tìm kiếm"; return; }
 
     # --print-query puts the query on the first line, so coming back from the
     # episode list reopens the same search.
     while true; do
+        header="^L mới · ^A anime · ^B khám phá · ^S yêu thích"$'\n'"^D tải về · ^O cài đặt · ^X xóa khỏi lịch sử"
+        [[ "$(cat "$CACHE/update-check" 2>/dev/null)" == new ]] && header+=$'\n'"có bản mới: sudachi -u"
         output=$("$search" "$query" 2>/dev/null | fzf "${FZF_OPTS[@]}" \
             --query="$query" --print-query --phony --prompt="> " \
-            --header="^L mới · ^A anime · ^B khám phá · ^S yêu thích"$'\n'"^D tải về · ^O cài đặt · ^X xóa khỏi lịch sử" \
+            --header="$header" \
             --delimiter='|' --with-nth='{1}' \
             --bind "change:reload:sleep 0.2; '$search' {q} || true" \
             --expect=ctrl-l,ctrl-a,ctrl-b,ctrl-s,ctrl-d,ctrl-o,ctrl-x \
@@ -1188,19 +1191,34 @@ self_update() {
         return 0
     fi
     tmp=$(mktemp "$self.XXXXXX" 2>/dev/null) || { echo "Không ghi được vào $(dirname "$self")."; return 1; }
-    if ! curl -fsSL -A "$UA" --connect-timeout 10 --max-time 60 -o "$tmp" \
-        "https://raw.githubusercontent.com/KabosuNeko/Sudachi/main/sudachi.sh" \
+    if ! curl -fsSL -A "$UA" --connect-timeout 10 --max-time 60 -o "$tmp" "$SELF_URL" \
         || [[ "$(head -1 "$tmp")" != '#!/bin/bash' ]] || ! bash -n "$tmp"; then
         rm -f "$tmp"
         echo "Không tải được bản mới, bản đang dùng vẫn giữ nguyên."
         return 1
     fi
+    echo ok > "$CACHE/update-check"
     if cmp -s "$tmp" "$self"; then
         rm -f "$tmp"
         echo "Đã là bản mới nhất."
         return 0
     fi
     chmod --reference="$self" "$tmp" && mv "$tmp" "$self" && echo "Đã cập nhật $self."
+}
+
+# check_update <file> -- at most once a day, in the background, write "new" or
+# "ok" to $CACHE/update-check: whether main has another sudachi.sh. home reads it
+# on its next start. Only checks; sudachi -u replaces the file.
+check_update() {
+    local self mark="$CACHE/update-check"
+    self=$(readlink -f "$1")
+    [[ -f "$self" && -z "$(find "$mark" -mmin -1440 2>/dev/null)" ]] || return 0
+    # Marked before the fetch, so a failed one waits a day like a good one.
+    touch "$mark"
+    (
+        latest=$(curl -fsSL -A "$UA" --connect-timeout 10 --max-time 30 "$SELF_URL" 2>/dev/null) || exit
+        [[ "$latest" == "$(<"$self")" ]] && echo ok > "$mark" || echo new > "$mark"
+    ) &
 }
 
 show_help() {
@@ -1274,6 +1292,7 @@ case "${1:-}" in
 esac
 check_dependencies
 check_player
+check_update "${BASH_SOURCE[0]}"
 # One preview script for every list; cleanup removes it on exit.
 PREVIEW=$(create_preview_script) || { show_error "Không tạo được preview"; exit 1; }
 handle_cli_args "$@"

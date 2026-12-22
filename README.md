@@ -114,7 +114,7 @@ mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/KabosuNeko
 Rồi gõ `sudachi`. Thiếu gói nào Sudachi sẽ báo kèm lệnh cài.
 
 > [!TIP]
-> Cập nhật: `sudachi -u`. Gỡ: `rm ~/.local/bin/sudachi` (dữ liệu ở `~/.config/sudachi` và `~/.cache/sudachi`).
+> Cập nhật: `sudachi -u` (màn hình chính báo khi có bản mới). Gỡ: `rm ~/.local/bin/sudachi` (dữ liệu ở `~/.config/sudachi` và `~/.cache/sudachi`).
 
 <details>
 <summary><b>Chạy thử không cần cài</b></summary>

@@ -578,6 +578,7 @@ test_self_update() {
     bin=$(fake_bin curl 'while [[ $# -gt 0 ]]; do [[ $1 == -o ]] && { printf "%b" "$NEW" > "$2"; shift; }; shift; done; [[ -n $FAIL ]] && exit 22; exit 0')
     out=$(PATH="$bin:$PATH" NEW='#!/bin/bash\necho new\n' self_update "$TEST_HOME/link")
     assert_contains "$out" "Đã cập nhật" "updated" || return 1
+    assert_eq ok "$(cat "$CACHE/update-check")" "update clears the notice" || return 1
     assert_eq "new" "$("$TEST_HOME/link")" "new copy runs through the symlink" || return 1
     [[ -L "$TEST_HOME/link" ]] || { echo "symlink replaced by a file" >&2; return 1; }
     assert_eq 755 "$(stat -c %a "$self")" "mode kept" || return 1
@@ -590,6 +591,38 @@ test_self_update() {
     done
     assert_eq "" "$(find "$TEST_HOME/bin" -name 'sudachi.*')" "no temp files left" || return 1
     assert_contains "$(self_update "")" "chạy thẳng từ mạng" "nothing to replace under bash -c" || return 1
+}
+
+test_check_update() {
+    local self="$TEST_HOME/sudachi" calls="$TEST_HOME/calls" bin
+    printf '#!/bin/bash\necho v1\n' > "$self"
+    bin=$(fake_bin curl "printf x >> '$calls'; [[ -n \${FAIL:-} ]] && exit 7; printf '%b' \"\$LATEST\"")
+    LATEST='#!/bin/bash\necho v2\n' PATH="$bin:$PATH" check_update "$self"
+    wait
+    assert_eq new "$(cat "$CACHE/update-check")" "main differs: new" || return 1
+    LATEST='#!/bin/bash\necho v2\n' PATH="$bin:$PATH" check_update "$self"
+    wait
+    assert_eq x "$(cat "$calls")" "checked at most once a day" || return 1
+
+    touch -d "2 days ago" "$CACHE/update-check"
+    FAIL=1 PATH="$bin:$PATH" check_update "$self"
+    wait
+    assert_eq new "$(cat "$CACHE/update-check")" "a failed check keeps the last answer" || return 1
+    [[ -n "$(find "$CACHE/update-check" -mmin -5)" ]] || { echo "a failed check must also wait a day" >&2; return 1; }
+
+    touch -d "2 days ago" "$CACHE/update-check"
+    LATEST='#!/bin/bash\necho v1\n' PATH="$bin:$PATH" check_update "$self"
+    wait
+    assert_eq ok "$(cat "$CACHE/update-check")" "same as main: ok" || return 1
+
+    echo new > "$CACHE/update-check"
+    create_search_script() { echo true; }
+    fzf() { printf '%s\n' "$@" > "$TEST_HOME/args"; return 130; }
+    home
+    assert_contains "$(cat "$TEST_HOME/args")" "có bản mới: sudachi -u" "home tells about it" || return 1
+    echo ok > "$CACHE/update-check"
+    home
+    if grep -q 'bản mới' "$TEST_HOME/args"; then echo "no notice when up to date" >&2; return 1; fi
 }
 
 test_handle_cli_args() {
@@ -871,6 +904,7 @@ TESTS=(
     search_script
     handle_cli_args
     self_update
+    check_update
     continue_plays_latest
     get_cache
     migrate_k20_rows
