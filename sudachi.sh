@@ -178,9 +178,12 @@ get() {
 # kkphim_list <api path> <page> [curl options] -- list rows. Past the last page
 # KKPhim answers with page 1 again; nothing is printed then.
 kkphim_list() {
-    local sep
+    local sep url
     [[ "$1" == *\?* ]] && sep='&' || sep='?'
-    get "$API_KKPHIM/$1${sep}page=$2&limit=24" "${@:3}" | jq -r --argjson p "$2" '
+    url="$API_KKPHIM/$1${sep}page=$2"
+    # A limit in the path (search asks for 64, KKPhim's most) wins over the default.
+    [[ "$1" == *limit=* ]] || url+="&limit=24"
+    get "$url" "${@:3}" | jq -r --argjson p "$2" '
         select(((.pagination // .data.params.pagination).currentPage // $p) == $p)
         | (.items // .data.items)[]?
         | "\(.name | gsub("[|\n]"; "-"))|\(.year // "")|kkphim|kkphim:\(.slug)|\(.poster_url // ""
@@ -1009,10 +1012,13 @@ trap 'kill \$(jobs -p) 2>/dev/null; rm -rf "\$tmp"' EXIT
 trap 'exit 1' TERM INT
 
 # Both sources in parallel; one title on both becomes one row.
-kkphim_list "v1/api/tim-kiem?keyword=\$q" 1 --max-time 6 --retry 0 > "\$tmp/k" 2>/dev/null &
-nguonc_list "films/search?keyword=\$q" 1 --max-time 6 --retry 0 > "\$tmp/n" 2>/dev/null &
+kkphim_list "v1/api/tim-kiem?keyword=\$q&limit=64" 1 --max-time 6 --retry 0 > "\$tmp/k" 2>/dev/null &
+# NguonC answers 10 titles a page: ask for three.
+for p in 1 2 3; do
+    nguonc_list "films/search?keyword=\$q" "\$p" --max-time 6 --retry 0 > "\$tmp/n\$p" 2>/dev/null &
+done
 wait
-cat "\$tmp/k" "\$tmp/n" | group_results | format_movie_items
+cat "\$tmp/k" "\$tmp/n1" "\$tmp/n2" "\$tmp/n3" | group_results | format_movie_items
 EOF
     chmod +x "$script"
     echo "$script"

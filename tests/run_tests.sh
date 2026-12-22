@@ -554,14 +554,17 @@ test_watch_episode_list() {
 
 test_search_script() {
     local bin s out
-    bin=$(fake_bin curl 'url=${@: -1}
+    bin=$(fake_bin curl 'url=${@: -1}; echo "$url" >> "$HOME/urls"
 [[ $url == https://phimapi.com/* ]] && { echo "{\"data\":{\"items\":[{\"name\":\"KK\",\"slug\":\"kk\",\"year\":2024},{\"name\":\"Dup\",\"slug\":\"dup\",\"year\":2024}]}}"; exit; }
-[[ $url == https://phim.nguonc.com/* ]] && { echo "{\"items\":[{\"name\":\"NC\",\"slug\":\"nc\"},{\"name\":\"Dup\",\"slug\":\"dup2\",\"year\":2024}]}"; exit; }
+[[ $url == https://phim.nguonc.com/*page=1 ]] && { echo "{\"items\":[{\"name\":\"NC\",\"slug\":\"nc\"},{\"name\":\"Dup\",\"slug\":\"dup2\",\"year\":2024}]}"; exit; }
+[[ $url == https://phim.nguonc.com/*page=2 ]] && { echo "{\"items\":[{\"name\":\"NC2\",\"slug\":\"nc2\"}]}"; exit; }
 exit 22')
     s=$(create_search_script) || return 1
     out=$(PATH="$bin:$PATH" "$s" "BOCCHI" | cut -d'|' -f2,5)
-    assert_eq $'KK|kkphim:kk\nDup|kkphim:dup\nNC|nguonc:nc' "$out" \
-        "KKPhim then NguonC, the title on both merged into one row" || return 1
+    assert_eq $'KK|kkphim:kk\nDup|kkphim:dup\nNC|nguonc:nc\nNC2|nguonc:nc2' "$out" \
+        "KKPhim then NguonC pages in order, the title on both merged into one row" || return 1
+    assert_contains "$(cat "$HOME/urls")" "tim-kiem?keyword=BOCCHI&limit=64&page=1" "KKPhim asked for 64 titles" || return 1
+    if grep -q 'limit=24' "$HOME/urls"; then echo "default limit must not override the search one" >&2; return 1; fi
     assert_eq "" "$(PATH="$bin:$PATH" "$s" "b")" "one-letter query ignored" || return 1
 }
 

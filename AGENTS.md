@@ -60,7 +60,8 @@ titles `series/kkphim:x` and episodes `https://sc.k-20.xyz/stream/series/kkphim:
 the plain ids once (a `sed -i` guarded by a grep). Other K20 ids (VSMov, AnimeVietsub, ...)
 fail in `meta`/`streams`.
 
-Search queries both in parallel, then `group_results` merges one title found on both into one
+Search queries both in parallel (KKPhim `limit=64`, its most; NguonC pages 1-3, 10 titles
+each), then `group_results` merges one title found on both into one
 row (same year + any `" / "` part of the name, lowercased, without
 `(Vietsub)`/`(Lồng Tiếng)`/`(Thuyết Minh)` and punctuation). `open_choice` asks for the
 provider when a row has several.
