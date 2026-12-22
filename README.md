@@ -164,7 +164,9 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/KabosuNeko/Sudachi/main/
 | Phím | |
 |---|---|
 | <kbd>←</kbd> <kbd>→</kbd> | Đổi trang |
-| <kbd>Ctrl</kbd> <kbd>X</kbd> | Xóa (trong Yêu thích) |
+| <kbd>Ctrl</kbd> <kbd>X</kbd> | Xóa (trong Yêu thích), hủy hoặc xóa lượt tải (trong Tải về) |
+| <kbd>Ctrl</kbd> <kbd>R</kbd> | Tải lại, tiếp từ phần đã có (trong Tải về) |
+| <kbd>Enter</kbd> | Trong Tải về: xem phim đã tải |
 | <kbd>Esc</kbd> | Quay lại |
 
 </td>

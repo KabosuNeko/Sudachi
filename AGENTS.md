@@ -155,6 +155,8 @@ dim secondary text and fzf's own highlights. fzf >= 0.66 gets `--gutter= ` (else
   `format_movie_items`, so the preview works; ^X removes), ^D `view_downloads` (also `-d`),
   ^O `settings`, ^X removes a history row (`rewrite_rows`). Esc (130) or an fzf error (2, no terminal) quits.
 - Cài đặt: Trình phát, Bản phát ưu tiên (`select_version_pref`), Mở thư mục tải về, Xóa cache.
+- Tải về: Enter plays a finished file, ^R downloads again (same version, so yt-dlp continues from
+  its parts), ^X cancels a running download (SIGTERM, rc 143) and forgets any other; files stay.
 - Preview: title, poster (chafa; text blocks inside tmux/screen, which swallow images), one line "year · providers · country · runtime", genres dim,
   then the synopsis with HTML tags and common entities removed.
 - No list shows row numbers; hidden columns carry what a choice needs (e.g. the stream
@@ -171,9 +173,10 @@ dim secondary text and fzf's own highlights. fzf >= 0.66 gets `--gutter= ` (else
 `${XDG_CACHE_HOME:-~/.cache}/sudachi/`: `get` JSON per URL md5 (one hour; startup deletes
 older ones; `{"status":false}` and `{"error":…}` answers are never cached), `desc/` posters
 and `playlists/` (deleted at startup after 30 days unused), `downloads/`
-(`tasks.log` rows `title|file|log`, exit status in `<log>.rc`; yt-dlp ignores SIGHUP so
+(`tasks.log` rows `title|file|log|episode id|version`, older ones end at the log; exit status in
+`<log>.rc`, yt-dlp's pid and start time in `<log>.pid`, read by `download_state`; yt-dlp ignores SIGHUP so
 closing the terminal keeps it running). Xóa cache empties it,
-drops finished/dead downloads (`download_running`) with their logs, and removes the old
+drops finished/dead downloads with their logs, and removes the old
 `~/.config/sudachi/cache` of earlier versions.
 
 ## Architecture notes

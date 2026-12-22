@@ -8,6 +8,7 @@ PROGRESS="$CONF/progress.log"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/sudachi"
 # Scripts and part files of this process; cleanup removes it on exit.
 RUN="$CACHE/run/$$"
+TASKS="$CACHE/downloads/tasks.log"
 CONFIG_FILE="$CONF/config"
 PLAYER_DEFAULT="mpv"
 # Version picked without asking when an episode has several: "" (ask), Vietsub, Lồng Tiếng, Thuyết Minh.
@@ -335,7 +336,7 @@ group_results() {
         printf '%s|%s|%s|%s|%s|%s\n' "${names[i]}" "${years[i]}" "${provs[i]}" "${ids[i]}" "${posters[i]}" "${alts[i]}"
     done
 }
-# resolve_stream <episode id> -- set STREAM_URL/STREAM_HEADERS. With several
+# resolve_stream <episode id> -- set STREAM_URL/STREAM_HEADERS/STREAM_LABEL. With several
 # versions (Vietsub, Lồng Tiếng, ...) takes the first whose label holds
 # VERSION_PREF, else asks; NO_ASK=1 (background downloads) takes the first.
 resolve_stream() {
@@ -358,6 +359,7 @@ resolve_stream() {
         pick=$(fzf "${FZF_OPTS[@]}" --delimiter=$'\t' --with-nth=1 --prompt="Bản phát > " <<< "$list") || return 1
     fi
     IFS=$'\t' read -ra f <<< "$pick"
+    STREAM_LABEL="${f[0]}"
     STREAM_URL="${f[1]}"
     STREAM_HEADERS=("${f[@]:2}")
     # API data is untrusted: a value like "--exec=..." would become a yt-dlp/mpv option.
@@ -534,6 +536,7 @@ nguonc_proxy_stop() {
 # are; their player pages cannot be played.
 stream_url() {
     STREAM_URL=""
+    STREAM_LABEL=""
     STREAM_HEADERS=()
     case "$1" in
         kkphim:*)
@@ -606,13 +609,54 @@ remove_favorite() {
     rewrite_rows "$FAV" 3 "$1"
 }
 
-# download_running <log> -- no exit status yet and the log moved in the last 10 minutes.
-download_running() {
-    local mtime now
-    [[ -f "$1.rc" ]] && return 1
-    mtime=$(stat -c %Y "$1" 2>/dev/null) || return 1
-    printf -v now '%(%s)T' -1
-    (( now - mtime < 600 ))
+# proc_id <pid> -- "pid start-time", which no later process repeats.
+proc_id() {
+    local stat
+    local -a f
+    { read -r stat < "/proc/$1/stat"; } 2>/dev/null || return 1
+    read -ra f <<< "${stat##*) }"
+    printf '%s %s' "$1" "${f[19]}"
+}
+
+# download_state <log> -- finished, failed, cancelled, running or stopped. <log>.rc holds
+# the exit status, <log>.pid the proc_id of its yt-dlp.
+download_state() {
+    local id mtime now
+    if [[ -f "$1.rc" ]]; then
+        case "$(<"$1.rc")" in
+            0)   echo finished ;;
+            143) echo cancelled ;;  # SIGTERM, from cancel_download
+            *)   echo failed ;;
+        esac
+        return
+    fi
+    if [[ -f "$1.pid" ]]; then
+        id=$(<"$1.pid")
+        [[ -n "$id" && "$(proc_id "${id%% *}")" == "$id" ]] && { echo running; return; }
+    elif mtime=$(stat -c %Y "$1" 2>/dev/null); then
+        # Rows of earlier versions have no .pid: running if the log moved lately.
+        printf -v now '%(%s)T' -1
+        (( now - mtime < 600 )) && { echo running; return; }
+    fi
+    echo stopped
+}
+
+# cancel_download <log> -- stop its yt-dlp; the parts stay, so a retry goes on from them.
+cancel_download() {
+    local id i
+    [[ -f "$1.pid" ]] || return 1
+    id=$(<"$1.pid")
+    kill "${id%% *}" 2>/dev/null || return 1
+    for ((i = 0; i < 20; i++)); do
+        [[ -f "$1.rc" ]] && return 0
+        sleep 0.1
+    done
+    return 1
+}
+
+# forget_download <log> -- drop it from the list; the video file stays.
+forget_download() {
+    rewrite_rows "$TASKS" 3 "$1" && rm -f "$1" "$1.rc" "$1.pid"
 }
 
 # download_episode <url> <title> [<url> <title>]... -- download in the background,
@@ -635,7 +679,7 @@ download_episode() {
         for ((i = 0; i < ${#items[@]}; i += 2)); do
             ok=1
             (( i == 0 )) || stream_url "${items[i]}" >/dev/null 2>&1 || ok=""
-            download_one "${items[i + 1]}" "$ok"
+            download_one "${items[i + 1]}" "$ok" "${items[i]}"
         done
     ) &
     # The downloads own the NguonC proxy now; this shell must not stop it.
@@ -649,10 +693,11 @@ download_episode() {
     sleep 1
 }
 
-# download_one <title> <resolved> -- run yt-dlp on STREAM_URL (set by stream_url) and
-# record it in tasks.log; an empty <resolved> records a failed link instead.
+# download_one <title> <resolved> <episode id> -- run yt-dlp on STREAM_URL (set by
+# stream_url) and record it in tasks.log (title|file|log|episode id|version); an
+# empty <resolved> records a failed link instead.
 download_one() {
-    local title="$1" file safe_title log_file h rc
+    local title="$1" file safe_title log_file h rc out
     local -a hdr=()
     for h in "${STREAM_HEADERS[@]}"; do
         hdr+=(--add-header "$h")
@@ -666,10 +711,15 @@ download_one() {
     safe_title=$(printf '%s' "$title" | sed 's|[/\\:*?"<>|]| - |g' | tr -s ' ' | sed 's/^ *//;s/ *$//' | tr ' ' '_')
     file="${safe_title:-sudachi_$(date +%s)}.mp4"
     log_file="$CACHE/downloads/$(date +%s)_${file}.log"
-    printf '%s|%s|%s\n' "$(sanitize_field "$title")" "$file" "$log_file" >> "$CACHE/downloads/tasks.log"
+    touch "$TASKS"
+    rewrite_rows "$TASKS" 3 "$log_file" "$(sanitize_field "$title")|$file|$log_file|$3|$(sanitize_field "$STREAM_LABEL")"
 
     if [[ -n "$2" ]]; then
-        yt-dlp "$src_url" "${hdr[@]}" -N 8 -o "$DL/$file" > "$log_file" 2>&1
+        # -o is a template: a "%" in the path is written "%%".
+        out="$DL/$file"
+        yt-dlp "$src_url" "${hdr[@]}" -N 8 --newline -o "${out//%/%%}" > "$log_file" 2>&1 &
+        proc_id $! > "$log_file.pid"
+        wait $!
         rc=$?
     else
         echo "Không lấy được link tải" > "$log_file"
@@ -680,38 +730,64 @@ download_one() {
     if command -v notify-send >/dev/null 2>&1; then
         if [[ $rc -eq 0 ]]; then
             notify-send "Sudachi" "✅ Tải xong: $title"
-        else
+        elif [[ $rc -ne 143 ]]; then
             notify-send -u critical "Sudachi" "❌ Lỗi khi tải: $title"
         fi
     fi
 }
 
+# play_file <path> -- a finished download.
+play_file() {
+    local -a args=("$1")
+    [[ -f "$1" ]] || { show_error "Không thấy file $1"; return 1; }
+    [[ "$PLAYER_DEFAULT" == mpv ]] && args+=("--force-window" "--save-position-on-quit")
+    trap '' INT
+    "$PLAYER_DEFAULT" "${args[@]}" >/dev/null 2>&1
+    trap 'exit 130' INT TERM
+}
+
 view_downloads() {
-    local task_file="$CACHE/downloads/tasks.log"
-    [[ ! -s "$task_file" ]] && { show_error "Chưa có lượt tải nào"; return; }
+    local list title file log id label status output key
+    while true; do
+        list=""
+        [[ -s "$TASKS" ]] && while IFS='|' read -r title file log id label; do
+            [[ -z "$title" ]] && continue
+            case "$(download_state "$log")" in
+                finished)  status=$'\033[32mxong    \033[0m' ;;
+                failed)    status=$'\033[31mlỗi     \033[0m' ;;
+                cancelled) status=$'\033[2mđã hủy  \033[0m' ;;
+                running)   status=$'\033[33mđang tải\033[0m' ;;
+                *)         status=$'\033[2mđã dừng \033[0m' ;;
+            esac
+            list="$status $title|$log|$file|$id|$label|$title"$'\n'"$list"
+        done < "$TASKS"
+        [[ -n "$list" ]] || { show_error "Chưa có lượt tải nào"; return; }
 
-    local list="" row_title log status
-    while IFS='|' read -r row_title _ log; do
-        [[ -z "$row_title" ]] && continue
-        if [[ -f "$log.rc" ]]; then
-            if [[ "$(<"$log.rc")" == "0" ]]; then
-                status=$'\033[32mxong    \033[0m'
-            else
-                status=$'\033[31mlỗi     \033[0m'
-            fi
-        elif download_running "$log"; then
-            status=$'\033[33mđang tải\033[0m'
-        else
-            status=$'\033[2mđã dừng \033[0m'
-        fi
-        list="${status} ${row_title}|${log}"$'\n'"$list"
-    done < "$task_file"
-
-    [[ -z "$list" ]] && { show_error "Chưa có lượt tải nào"; return; }
-
-    printf '%s' "$list" | fzf "${FZF_OPTS[@]}" \
-        --delimiter='|' --with-nth='{1}' --prompt="Tải về > " \
-        --preview='tail -n 25 {2} 2>/dev/null || echo "Không có log"' --preview-window=down,55%,wrap,border-top >/dev/null
+        output=$(printf '%s' "$list" | fzf "${FZF_OPTS[@]}" \
+            --delimiter='|' --with-nth='{1}' --prompt="Tải về > " \
+            --header="Enter xem phim đã tải · ^R tải lại · ^X hủy, rồi xóa khỏi danh sách" \
+            --expect=enter,ctrl-r,ctrl-x \
+            --preview='tail -n 25 {2} 2>/dev/null || echo "Không có log"' --preview-window=down,55%,wrap,border-top)
+        [[ "$output" == *$'\n'* ]] || return
+        key="${output%%$'\n'*}"
+        IFS='|' read -r _ log file id label title <<< "${output#*$'\n'}"
+        status=$(download_state "$log")
+        case "$key:$status" in
+            enter:finished)     play_file "$DL/$file" ;;
+            enter:*)        show_error "Tập này chưa tải xong" ;;
+            ctrl-r:running) show_error "Tập này đang tải" ;;
+            ctrl-r:*)
+                if [[ -z "$id" ]]; then
+                    show_error "Lượt tải cũ không ghi lại tập phim, hãy tải từ danh sách tập"
+                else
+                    # Same version as before: the parts already there are of that one.
+                    VERSION_PREF="${label:-$VERSION_PREF}" download_episode "$id" "$title" && forget_download "$log"
+                fi
+                ;;
+            ctrl-x:running) cancel_download "$log" || show_error "Không hủy được" ;;
+            ctrl-x:*)       forget_download "$log" || show_error "Không xóa được" ;;
+        esac
+    done
 }
 
 # vlc_plays_hls -- Arch/CachyOS split VLC into plugin packages; without the TS
@@ -1275,18 +1351,10 @@ clear_cache() {
     rm -rf "$CONF/cache"
 
     # Finished or dead downloads leave the list together with their logs.
-    local task_file="$CACHE/downloads/tasks.log" row log tmp
-    if [[ -s "$task_file" ]] && tmp=$(mktemp "$CACHE/tasks.XXXXXX"); then
-        while IFS= read -r row; do
-            log="${row##*|}"
-            if download_running "$log"; then
-                printf '%s\n' "$row" >> "$tmp"
-            else
-                rm -f "$log" "$log.rc"
-            fi
-        done < "$task_file"
-        mv "$tmp" "$task_file"
-    fi
+    local log
+    [[ -s "$TASKS" ]] && while IFS='|' read -r _ _ log _; do
+        [[ "$(download_state "$log")" == running ]] || forget_download "$log"
+    done < "$TASKS"
     echo -e "${C_G}Đã xóa ${count} file cache.${C_R}"
     sleep 1
 }

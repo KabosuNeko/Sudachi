@@ -498,7 +498,7 @@ test_download_episode() {
     assert_contains "$(cat "$args")" "Frieren_-_Pháp_Sư_(Phần_2)_-_Tập_01_-_c_end.mp4" "Vietnamese file name kept, backslash replaced" || return 1
     assert_eq $'https://cdn.test/p.m3u8\n--add-header\nReferer: https://embed.test/' "$(head -3 "$args")" "URL and header" || return 1
     local log
-    IFS='|' read -r _ _ log < "$CACHE/downloads/tasks.log"
+    IFS='|' read -r _ _ log _ < "$CACHE/downloads/tasks.log"
     assert_eq "0" "$(cat "$log.rc")" "exit status recorded" || return 1
 }
 
@@ -1106,6 +1106,55 @@ Pháp Sư Cũ|nguonc
 Ba|nguonc' "$out" "merged by original name, but not across seasons, years, or within a source" || return 1
 }
 
+test_manage_downloads() {
+    local bin log played
+    bin=$(fake_bin yt-dlp 'printf "%s\n" "$@" > "$HOME/dl-args"; exec sleep 20')
+    bin="$bin:$(fake_bin mpv 'printf "%s\n" "$1" >> "$HOME/played"')"
+    local PATH="$bin:$PATH"
+    stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); export STREAM_LABEL="KKPhim · Vietsub"; echo "$VERSION_PREF" >> "$TEST_HOME/versions"; }
+    show_error() { echo "$1" >> "$TEST_HOME/errors"; }
+    notify-send() { echo "$*" >> "$TEST_HOME/notices"; }
+    # Each visit presses the next key of $keys on the first row.
+    fzf() {
+        local k
+        k=$(sed -n 1p "$TEST_HOME/keys"); sed -i 1d "$TEST_HOME/keys"
+        [[ -n "$k" ]] && { echo "$k"; head -1 | tee -a "$TEST_HOME/rows"; }
+    }
+    download_episode "kkphim:x:1" "100% X - Tập 1" >/dev/null
+    log=$(cut -d'|' -f3 "$TASKS")
+    assert_eq "100% X - Tập 1|100%_X_-_Tập_1.mp4|$log|kkphim:x:1|KKPhim · Vietsub" "$(cat "$TASKS")" "row" || return 1
+    assert_contains "$(tail -1 "$TEST_HOME/dl-args")" "/100%%_X_-_Tập_1.mp4" "% escaped in the output template" || return 1
+    assert_eq running "$(download_state "$log")" "alive" || return 1
+
+    printf '%s\n' enter ctrl-r ctrl-x > "$TEST_HOME/keys"
+    view_downloads
+    assert_eq $'Tập này chưa tải xong\nTập này đang tải' "$(cat "$TEST_HOME/errors")" "a running one cannot be played or restarted" || return 1
+    assert_eq cancelled "$(download_state "$log")" "^X stops it" || return 1
+    if grep -q "Lỗi" "$TEST_HOME/notices"; then echo "a cancel is not an error" >&2; return 1; fi
+
+    fake_bin yt-dlp 'exit 0' >/dev/null
+    sleep 1
+    echo ctrl-r > "$TEST_HOME/keys"
+    view_downloads
+    wait
+    assert_eq "KKPhim · Vietsub" "$(tail -1 "$TEST_HOME/versions")" "retry asks for the same version" || return 1
+    assert_eq 1 "$(wc -l < "$TASKS")" "retry replaces the row" || return 1
+    log=$(cut -d'|' -f3 "$TASKS")
+    assert_eq finished "$(download_state "$log")" "finished" || return 1
+
+    : > "$DL/100%_X_-_Tập_1.mp4"
+    printf '%s\n' enter ctrl-x > "$TEST_HOME/keys"
+    view_downloads
+    assert_eq "$DL/100%_X_-_Tập_1.mp4" "$(cat "$HOME/played")" "Enter plays the file" || return 1
+    [[ ! -s "$TASKS" && ! -e "$log" && -e "$DL/100%_X_-_Tập_1.mp4" ]] || { echo "^X must forget the row and keep the file" >&2; return 1; }
+
+    # Rows of earlier versions, and a pid that now belongs to someone else.
+    : > "$CACHE/downloads/old.log"; echo "Cũ|c.mp4|$CACHE/downloads/old.log" > "$TASKS"
+    assert_eq running "$(download_state "$CACHE/downloads/old.log")" "old row: log just moved" || return 1
+    echo "$BASHPID 1" > "$CACHE/downloads/old.log.pid"
+    assert_eq stopped "$(download_state "$CACHE/downloads/old.log")" "reused pid is not the download" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1141,6 +1190,7 @@ TESTS=(
     download_queue
     download_local_playlist
     view_downloads_status
+    manage_downloads
     vlc_plugin_check
     vlc_notice
     watch_episode_list
