@@ -985,6 +985,37 @@ test_nguonc_fixed_path() {
     assert_eq 2 "$(find "$CACHE/playlists" -type f | wc -l)" "no part files left" || return 1
 }
 
+test_unfinished_episode() {
+    local bin
+    meta() { echo '{"videos":[{"id":"kkphim:x:1","title":"1"},{"id":"kkphim:x:2","title":"2"},{"id":"kkphim:x:3","title":"3"}]}'; }
+    stream_url() { STREAM_URL="https://cdn.test/p.m3u8"; STREAM_HEADERS=(); }
+    bin=$(fake_bin mpv 'cat "$HOME/mpv-out"')
+    local PATH="$bin:$PATH"
+    fzf() { printf '%s\n' "$@" > "$TEST_HOME/args"; cat >/dev/null; }
+
+    printf 'POS 1.5\nPOS 42.7\nExiting... (Quit)\n' > "$HOME/mpv-out"
+    play_episode "kkphim:x" "X" "2" "kkphim:x:2" || return 1
+    assert_eq "kkphim:x|2|42" "$(cat "$PROGRESS")" "quit at 42%" || return 1
+    watch_episode "kkphim:x" "X" >/dev/null
+    assert_contains "$(cat "$TEST_HOME/args")" "load:pos(2)" "cursor stays on it" || return 1
+    assert_contains "$(cat "$TEST_HOME/args")" "đang xem dở: Tập 2 (42%)" "header says so" || return 1
+
+    printf 'Exiting... (Quit)\n' > "$HOME/mpv-out"
+    play_episode "kkphim:x" "X" "2" "kkphim:x:2"
+    assert_eq "kkphim:x|2|42" "$(cat "$PROGRESS")" "quit while loading: position kept" || return 1
+    play_episode "kkphim:x" "X" "1" "kkphim:x:1"
+    assert_eq "kkphim:x|1|0" "$(cat "$PROGRESS")" "another episode quit while loading: not watched" || return 1
+
+    local out
+    for out in 'POS 93.1\nExiting... (Quit)\n' 'POS 99.9\nExiting... (End of file)\n' ''; do
+        printf "$out" > "$HOME/mpv-out"
+        play_episode "kkphim:x" "X" "2" "kkphim:x:2"
+        assert_eq "kkphim:x|2" "$(cat "$PROGRESS")" "watched after: $out" || return 1
+    done
+    watch_episode "kkphim:x" "X" >/dev/null
+    assert_contains "$(cat "$TEST_HOME/args")" "tiếp: Tập 3" "then the next one" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1034,6 +1065,7 @@ TESTS=(
     record_history
     home
     watch_episode_cursor
+    unfinished_episode
     rewrite_rows_keeps_dir_clean
     rewrite_rows_two_windows
     record_progress

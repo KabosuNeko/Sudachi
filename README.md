@@ -68,7 +68,7 @@ Mở sẵn ở tập kế tiếp. <kbd>Enter</kbd> xem, <kbd>Ctrl</kbd> <kbd>Spa
 </tr>
 </table>
 
-- **Xem tiếp**: màn hình chính là danh sách đang xem dở; mpv nhớ chỗ dừng trong tập, cả KKPhim lẫn NguonC.
+- **Xem tiếp**: màn hình chính là danh sách đang xem dở; thoát giữa tập thì lần sau con trỏ vẫn ở tập đó (với mpv); mpv nhớ chỗ dừng trong tập, cả KKPhim lẫn NguonC.
 - **Không quảng cáo**: playlist KKPhim được dựng lại không có đoạn quảng cáo chèn, tua vẫn đúng.
 - **Tải nền**: yt-dlp tải từng tập một, đóng terminal vẫn tải tiếp, xong có thông báo.
 - **Preview**: poster ngay trong terminal (chafa, Kitty/Sixel), năm, quốc gia, thời lượng, thể loại, nội dung.

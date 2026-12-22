@@ -557,8 +557,10 @@ record_history() {
     rewrite_rows "$HIST" 3 "$1" "$now|$(sanitize_field "$2")|$1|$(sanitize_field "$3")|$(sanitize_field "${4:-}")"
 }
 
+# record_progress <id> <ep> [percent] -- rows: id|ep, plus |percent when it was
+# left unfinished.
 record_progress() {
-    rewrite_rows "$PROGRESS" 1 "$1" "$1|$2"
+    rewrite_rows "$PROGRESS" 1 "$1" "$1|$2${3:+|$3}"
 }
 
 # add_favorite <title> <id> -- rows: timestamp|title|id.
@@ -716,8 +718,21 @@ check_player() {
     fi
 }
 
-# play_video <url> <title> -- blocks until the player exits. Ctrl+C reaches
-# the player (it quits on its own) but not this script.
+# read_play_result <mpv log> -- PLAY_PCT is how far in mpv was quit; empty when the
+# episode counts as watched: played to the end, quit in the last 10%
+# (credits), or not known (VLC, or a mpv.conf that turns the terminal off).
+PLAY_PCT=""
+read_play_result() {
+    PLAY_PCT=""
+    if ! grep -q 'Exiting\.\.\. (End of file)' "$1" && grep -q 'Exiting\.\.\. (' "$1"; then
+        PLAY_PCT=$(sed -n 's/^POS \([0-9]\{1,3\}\).*/\1/p' "$1" | tail -1)
+        PLAY_PCT="${PLAY_PCT:-0}"
+        (( PLAY_PCT < 90 )) || PLAY_PCT=""
+    fi
+}
+
+# play_video <url> <title> -- blocks until the player exits, then sets PLAY_PCT.
+# Ctrl+C reaches the player (it quits on its own) but not this script.
 play_video() {
     local url="$1" title="$2" h rc=0
     local -a args=()
@@ -727,6 +742,7 @@ play_video() {
         return 1
     fi
 
+    PLAY_PCT=""
     trap '' INT
     case "$PLAYER_DEFAULT" in
         vlc)
@@ -746,7 +762,9 @@ play_video() {
             # KKPhim rebuilt locally: mpv plays the EDL next to it (see kkphim_playlist).
             [[ "$STREAM_URL" == /*.m3u8 && -s "${STREAM_URL%.m3u8}.edl" ]] && media="${STREAM_URL%.m3u8}.edl"
             args=("$media" "--title=$title" "--force-window" "--save-position-on-quit"
-                "--cache=yes" "--demuxer-seekable-cache=yes" "--demuxer-max-bytes=150M" "--demuxer-max-back-bytes=100M")
+                "--cache=yes" "--demuxer-seekable-cache=yes" "--demuxer-max-bytes=150M" "--demuxer-max-back-bytes=100M"
+                # What read_play_result reads.
+                '--term-status-msg=POS ${=percent-pos}' "--no-quiet" "--msg-level=all=no,cplayer=info,statusline=status")
             for h in "${STREAM_HEADERS[@]}"; do
                 # -append takes one header verbatim; User-Agent values contain commas.
                 args+=("--http-header-fields-append=$h")
@@ -756,8 +774,9 @@ play_video() {
             if [[ "$STREAM_URL" == /* ]]; then
                 args+=("--demuxer-lavf-format=hls" '--demuxer-lavf-o=protocol_whitelist="https,http,file,tcp,tls,crypto,data"')
             fi
-            mpv "${args[@]}" >/dev/null 2>&1
+            mpv "${args[@]}" > "$RUN/mpv.log" 2>&1
             rc=$?
+            read_play_result "$RUN/mpv.log"
             ;;
     esac
     trap 'exit 130' INT TERM
@@ -855,8 +874,24 @@ EOF
 }
 
 
-# watch_episode <id> <name> -- the episode list, cursor on the episode after the
-# last one watched.
+# episode_title <name> <episode>
+episode_title() {
+    if [[ "$2" =~ ^[0-9]+$ ]]; then printf '%s - Tập %s' "$1" "$2"; else printf '%s - %s' "$1" "$2"; fi
+}
+
+# play_episode <id> <name> <episode> <episode id> -- play it and record it.
+play_episode() {
+    local title
+    title=$(episode_title "$2" "$3")
+    play_video "$4" "$title" || return 1
+    # Quit before the first frame: mpv keeps its saved position, so keep the percent.
+    [[ "$PLAY_PCT" == 0 ]] && PLAY_PCT=$(awk -F'|' -v s="$1" -v e="$3" '$1 == s && $2 == e {p = $3} END {print p + 0}' "$PROGRESS")
+    record_history "$1" "$title" "$4" "$3" || show_error "Không ghi được lịch sử"
+    record_progress "$1" "$3" "$PLAY_PCT" || show_error "Không ghi được tiến độ"
+}
+
+# watch_episode <id> <name> -- the episode list, cursor on the episode left
+# unfinished, else on the one after the last watched.
 watch_episode() {
     local id="$1" ten="$2" res ds_tap
     printf '\033[2mĐang tải...\033[0m\n'
@@ -867,20 +902,23 @@ watch_episode() {
         else .videos[] | "\((.title // "") | gsub("[|\n]"; "-"))|\(.id)" end' <<< "$res")
     [[ -z "$ds_tap" ]] && { show_error "Không có tập phim"; return; }
 
-    local chon phim data marked tap url tieu_de last_ep pos total next continue_header
+    local chon phim data marked tap url last_ep pct pos total next continue_header
     local -a dl
     total=$(wc -l <<< "$ds_tap")
     while true; do
         pos=1
         continue_header=""
-        last_ep=$(awk -F'|' -v s="$id" '$1 == s {ep=$2} END {print ep}' "$PROGRESS")
+        IFS='|' read -r last_ep pct < <(awk -F'|' -v s="$id" '$1 == s {row = $2 "|" $3} END {print row}' "$PROGRESS")
         if [[ -n "$last_ep" ]]; then
             pos=$(awk -F'|' -v e="$last_ep" '$1 == e {n = NR} END {print n + 0}' <<< "$ds_tap")
             if (( pos == 0 )); then
                 # The saved episode name is no longer listed (renamed): no claim.
                 pos=1
             else
-                if (( pos < total )); then
+                if [[ -n "$pct" ]]; then
+                    next="đang xem dở"
+                    pct=" ($pct%)"
+                elif (( pos < total )); then
                     pos=$((pos + 1))
                     next="tiếp"
                 else
@@ -889,7 +927,7 @@ watch_episode() {
                 tap=$(sed -n "${pos}p" <<< "$ds_tap")
                 tap="${tap%%|*}"
                 [[ "$tap" =~ ^[0-9]+$ ]] && tap="Tập $tap"
-                continue_header=" · $next: $tap"
+                continue_header=" · $next: $tap$pct"
             fi
         fi
         chon=$(fzf "${FZF_OPTS[@]}" \
@@ -905,23 +943,14 @@ watch_episode() {
         data="${marked%%$'\n'*}"
         tap="${data%%|*}"
         url="${data#*|}"
-        if [[ "$tap" =~ ^[0-9]+$ ]]; then
-            tieu_de="${ten} - Tập ${tap}"
-        else
-            tieu_de="${ten} - ${tap}"
-        fi
-
         case "$phim" in
             enter)
-                play_video "$url" "$tieu_de" || continue
-                record_history "$id" "$tieu_de" "$url" "$tap" || show_error "Không ghi được lịch sử"
-                record_progress "$id" "$tap" || show_error "Không ghi được tiến độ"
+                play_episode "$id" "$ten" "$tap" "$url"
                 ;;
             tab)
                 dl=()
                 while IFS='|' read -r tap url; do
-                    [[ "$tap" =~ ^[0-9]+$ ]] && tieu_de="${ten} - Tập ${tap}" || tieu_de="${ten} - ${tap}"
-                    dl+=("$url" "$tieu_de")
+                    dl+=("$url" "$(episode_title "$ten" "$tap")")
                 done <<< "$marked"
                 download_episode "${dl[@]}"
                 ;;

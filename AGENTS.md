@@ -132,8 +132,11 @@ Data flow:
 - `Esc` → back to the list it was opened from (home keeps its query via `--print-query`,
   paginated lists keep their page, Yêu thích reloads); Esc there goes one level up, and Esc on
   the home screen quits
-- The episode list opens with the cursor on the episode after the last one in
-  `progress.log` (`--bind load:pos(N)`); the header says `tiếp: <ep>` or `đã xem hết, tập cuối`
+- The episode list opens with the cursor on the episode left unfinished, else on the one after
+  the last in `progress.log` (`--bind load:pos(N)`); the header says `đang xem dở: <ep> (N%)`,
+  `tiếp: <ep>` or `đã xem hết, tập cuối`. `read_play_result` takes this from mpv's output
+  (`--term-status-msg` percent, `Exiting... (End of file)` or `(Quit)`); from 90% on an episode
+  counts as watched. VLC tells nothing: always watched
 
 ## Screens
 
@@ -159,7 +162,7 @@ dim secondary text and fzf's own highlights. fzf >= 0.66 gets `--gutter= ` (else
 - `config` — `PLAYER_DEFAULT` (mpv/vlc), `VERSION_PREF` (Vietsub / Lồng Tiếng / Thuyết Minh,
   written only when set). Keys from older versions (`K20_URL`, ...) are ignored.
 - `history.log` (`timestamp|title|id|episode id|ep`), `favorites.log` (`timestamp|title|id`;
-  older rows carry two empty columns and `k20`, which nothing reads), `progress.log` (`id|ep`) — pipe-delimited; `sanitize_field` cleans display fields.
+  older rows carry two empty columns and `k20`, which nothing reads), `progress.log` (`id|ep`, plus `|percent` when left unfinished) — pipe-delimited; `sanitize_field` cleans display fields.
 
 `${XDG_CACHE_HOME:-~/.cache}/sudachi/`: `get` JSON per URL md5 (one hour; startup deletes
 older ones; `{"status":false}` and `{"error":…}` answers are never cached), `desc/` posters
