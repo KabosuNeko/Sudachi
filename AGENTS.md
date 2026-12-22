@@ -2,7 +2,7 @@
 
 ## What this is
 
-A single Bash script (`sudachi.sh`) — Vietnamese-subtitled movie/TV/anime player using `fzf` (UI) and `mpv`/`vlc` (playback). Content comes from KKPhim's API and the K20 Stremio addons.
+A single Bash script (`sudachi.sh`) — Vietnamese-subtitled movie/TV/anime player using `fzf` (UI) and `mpv`/`vlc` (playback). Content comes from the KKPhim and NguonC APIs.
 
 ## Running
 
@@ -11,10 +11,10 @@ bash sudachi.sh [options]
 ```
 
 CLI options:
-- `-s, --search [KEYWORD]` — search directly
+- `-s, --search [KEYWORD]` — open the home screen with this query
 - `-c, --continue` — replay the latest history entry
 - `-l, --latest` — open new releases
-- `-a, --anime` — open anime mode
+- `-a, --anime` — open anime mode (KKPhim Japanese animation)
 - `-d, --downloads` — view downloads progress
 - `-h, --help` — show CLI help
 
@@ -40,40 +40,39 @@ the preview window uses `noinfo` so its scroll counter does not cover the title)
 | `notify-send` | Desktop notifications |
 | `python3` | Local proxy for NguonC only (stdlib; see below) |
 
-## Sources: KKPhim API and K20 addons
+## Sources: KKPhim and NguonC APIs
 
-KKPhim is asked directly (`https://phimapi.com`, `API_KKPHIM`), because
-`sc.k-20.xyz` lost its DNS record in December 2026. `k20_get` sits under every addon fetch: `meta|stream/*/kkphim:<slug>[:<ep>]` and
-the made-up catalogs `series/phimapi-{search,phim-moi,phim-bo,phim-le,hoat-hinh,tv-shows}` go to
-KKPhim and come back in addon JSON. Ids are the ones K20 used, so old history and favorites work.
-These catalogs have no Ctrl+G filters. VSMov and NguonC still need K20.
+KKPhim (`https://phimapi.com`, `API_KKPHIM`) and NguonC (`https://phim.nguonc.com/api`,
+`API_NGUONC`) are asked directly. Titles are `kkphim:<slug>` / `nguonc:<slug>`, episodes add
+`:<episode slug>`. Per source: `<src>_list <api path> <page>` (list rows), `<src>_meta <slug>`
+(`{name, description, runtime, poster, country, genres, videos: [{id, title}]}`) and
+`<src>_streams <slug> [ep]` (one line per version: `label<TAB>playlist[<TAB>header]...`);
+`meta <id>` and `streams <id>` dispatch on the prefix. A title id without an episode plays the
+first episode. Anime is `v1/api/danh-sach/hoat-hinh?country=nhat-ban`. Paging: past the last
+page KKPhim answers page 1 again (`kkphim_list` checks `currentPage`), NguonC answers 422.
+A NguonC stream is the playlist its embed page hands out (`embed.php` POST "bootstrap", valid
+~3 minutes, never cached); it needs the embed's Origin/Referer and a non-curl User-Agent,
+which `nguonc_streams` puts in the header columns for `nguonc_proxy_start`.
 
-Stremio addon protocol, called directly (no plugin system):
+Until December 2026 Sudachi read both through the K20 Stremio addons, and rows saved then name
+titles `series/kkphim:x` and episodes `https://sc.k-20.xyz/stream/series/kkphim:x:tap-1.json`
+(or `sudachi://local/...`). Startup rewrites such rows in history, favorites and progress to
+the plain ids once (a `sed -i` guarded by a grep). Other K20 ids (VSMov, AnimeVietsub, ...)
+fail in `meta`/`streams`.
 
-- `k20` → `https://sc.k-20.xyz`: KKPhim, VSMov, NguonC, STP, CLBPX catalogs. Search
-  queries KKPhim and the VSMov/NguonC series+movie catalogs in parallel, keeps the first row per
-  id (series catalogs come first; their meta always lists episodes), then `group_results`
-  merges one title found on several providers into one row (same year + any `" / "` part of
-  the name, lowercased, without `(Vietsub)`/`(Lồng Tiếng)`/`(Thuyết Minh)` and punctuation).
-  `open_choice` asks for the provider when a row has several.
-- `k20anime` → `https://anime.k-20.xyz`: AnimeVietsub. Its search ignores the query, it has
-  no streams for `kitsu:` ids and its catalogs ignore `skip`. Search therefore reads a local
-  index (`k20anime_index` → `$CACHE/anime-index.txt`, rebuilt hourly by `search()`): every
-  catalog plain and per genre, fetched in parallel (~250 titles, ~1-2 s; it waits only on its
-  own PIDs so a running download does not block it). Index rows whose name holds every query
-  word are appended to the results with src `k20anime`; `group_results` never merges rows of
-  different src. Its meta has no synopsis (only "Chất lượng • Trạng thái") and its poster CDN
-  (`animevietsub.nl`) is DNS/SNI-blocked by some Vietnamese ISPs, so the preview takes cover,
-  genres and synopsis (English) from Kitsu (`KITSU_SEARCH`, first hit for the first `" / "`
-  part of the name, cached as `desc/<key>.kitsu.json`; a miss is cached as `{}`). Many older titles (e.g. "Anime Trọn
-  Bộ") return an empty stream list from K20 itself.
+Search queries both in parallel, then `group_results` merges one title found on both into one
+row (same year + any `" / "` part of the name, lowercased, without
+`(Vietsub)`/`(Lồng Tiếng)`/`(Thuyết Minh)` and punctuation). `open_choice` asks for the
+provider when a row has several.
 
-Both answer 404 to curl's default User-Agent: every request sends `-A Sudachi` (`UA`).
-K20 strips ads server-side; KKPhim's CDN playlists carry them. `stream_url` rebuilds KKPhim
+Every request sends `-A Sudachi` (`UA`); NguonC's player refuses curl's default.
+KKPhim's CDN playlists carry ads. `stream_url` rebuilds KKPhim
 playlists (`kkphim_playlist`): it keeps segments in the playlist's own directory plus `convertv*/`, drops everything else
 (standalone ads such as `/v9/<hash>/segment_*.ts`) with their tags, absolutizes URIs and
-writes `$CACHE/playlists/kkphim-<md5>.m3u8`. Any failure falls back to the CDN playlist, ads included, and so
-does a rebuild that drops more seconds than it keeps (the CDN moved the movie elsewhere).
+writes `$CACHE/playlists/kkphim-<md5>.m3u8`. Any failure falls back to the CDN playlist, ads included, as do
+a rebuild that drops more seconds than it keeps (the CDN moved the movie elsewhere) and an
+encrypted playlist (`#EXT-X-KEY` other than `METHOD=NONE`: dropping segments breaks the IVs;
+every playlist sampled in December 2026 said NONE).
 convertv clips restart their timestamps, so in a plain playlist mpv's clock reads 0:0x
 inside them and a relative seek there lands near the start of the episode. Hence
 `kkphim_playlist` also writes `kkphim-<md5>.edl` (mpv's timeline file): one part playlist
@@ -85,75 +84,77 @@ more because mpv opens every part), with `--demuxer-lavf-format=hls` and a widen
 `--demuxer-lavf-linearize-timestamps` instead: it fixes seeks inside convertv but breaks
 absolute seeks (3:20 lands at 6:42). VLC plays the `.m3u8` (no EDL support; seeking inside
 convertv can misbehave there); yt-dlp gets `file://` + `--enable-file-urls`.
-NguonC's CDN and K20's NguonC proxy answer 403 to HTTP/1.1 (all that ffmpeg/mpv and yt-dlp
+NguonC's CDN answers 403 to HTTP/1.1 (all that ffmpeg/mpv and yt-dlp
 speak) and its segments are TS named `.png`, which ffmpeg >= 7 refuses
 (`allowed_segment_extensions`). `stream_url` therefore starts `nguonc_proxy_start` for
-`*/nguonc:*`: an embedded stdlib Python server on 127.0.0.1 (random port) that fetches with
-curl (HTTP/2) using the K20 headers, rewrites playlists to `/p.m3u8?u=` and `/s.ts?u=`, and
+`nguonc:*`: an embedded stdlib Python server on 127.0.0.1 (random port) that fetches with
+curl (HTTP/2) using the embed headers, rewrites playlists to `/p.m3u8?u=…&f=.m3u8` and `/s.ts?u=…&f=.ts` (ffmpeg reads the
+format from the URL's end, query included: `?u=…seg.png` was taken for an image), and
 only serves URLs it wrote itself (no open proxy). play_video stops it after the player; a
 download owns it (the parent clears `NGUONC_PROXY_PID`) and stops it after yt-dlp; it ignores
 SIGHUP like downloads. Without python3 NguonC shows an error.
-`resolve_k20_stream` retries (`--retry 2 --retry-all-errors`): K20 drops requests often.
+Every API request goes through `fetch` (`--retry 2`: timeouts and 5xx only; preview and search pass `--retry 0`); lists and meta go
+through `get`, which caches them for an hour.
 All sources are third-party and can disappear.
 
 Data flow:
-- List rows: `name|year|N/A|provider|<type>/<id>|poster|src[|alternatives]` (`parse_k20_items`
-  + `src` tag; search rows add `slug~name^slug~name`). The slug carries the type, so
-  `/meta/<slug>.json` needs no extra field. `format_movie_items` prepends the display column
-  (9 fields: field 8 = src, field 9 = alternatives); readers must not let field 9 spill into src.
-- `k20_catalog <src> <type/id> <page> [genre]` pages with `skip=(page-1)*len(page 1)`; a
-  page identical to page 1 means "no next page". Genre options (Danh mục / Thể loại /
-  Quốc gia / Năm) come from the manifest and power the Lọc menu.
-- `watch_episode` turns `.meta.videos[]` into `title|<base>/stream/<type>/<video-id>.json`;
-  movies without videos use the meta id. Those stream URLs are what history stores.
-- `resolve_k20_stream` fetches the stream list (fzf when several versions), sets `K20_URL`
-  and `K20_HEADERS` from `behaviorHints.proxyHeaders.request`. mpv gets them via
+- List rows: `name|year|provider|id|poster[|alternatives]`; search rows add
+  `id~name^id~name` (`group_results`). `format_movie_items` prepends the display column.
+- `watch_episode` turns `meta`'s `videos` into `title|<episode id>`; a movie without videos
+  uses the title id. Episode ids are what history stores.
+- `resolve_stream` reads `streams` (several versions: the first whose label holds
+  `VERSION_PREF`, case-insensitively, else fzf; `NO_ASK=1` takes the first) and sets
+  `STREAM_URL` and `STREAM_HEADERS`. mpv gets the headers via
   `--http-header-fields-append` (one header verbatim — UA values contain commas), VLC via
   `--http-referrer`/`--http-user-agent`, yt-dlp via `--add-header`. `stream_url` plays
-  `.m3u8` links from older history rows as they are and refuses other old links (player pages).
+  `.m3u8` links from pre-K20 history rows as they are and refuses other old links (player pages).
 
 ## Key bindings (episode picker)
 
 - `Enter` → play (blocks until the player exits; Ctrl+C quits the player, not Sudachi)
-- `Tab` → download
+- `Tab` → download; `Ctrl+Space` marks several episodes (`--multi`), then Tab queues them:
+  `download_episode url title [url title]...` resolves the first link in the foreground (it may
+  ask for a version) and the rest only when their turn comes in one background subshell
+  (NguonC links expire); `download_one` runs yt-dlp per episode, so episodes download one
+  after another, each with its own `tasks.log` row (a later link that fails gets rc 1)
 - `Ctrl+F` → favorite
-- `Esc` → back to the list it was opened from (search keeps its query via `--print-query`,
-  paginated lists keep their page, Yêu thích / Xem tiếp reload); Esc there goes one level up,
-  and Esc in the main menu quits
+- `Esc` → back to the list it was opened from (home keeps its query via `--print-query`,
+  paginated lists keep their page, Yêu thích reloads); Esc there goes one level up, and Esc on
+  the home screen quits
 - The episode list opens with the cursor on the episode after the last one in
-  `progress.log` (`--bind load:pos(N)`); the header says `▶ Tiếp` or `✓ Đã xem`
+  `progress.log` (`--bind load:pos(N)`); the header says `tiếp: <ep>` or `đã xem hết, tập cuối`
 
-## Menu structure
+## Screens
 
-Main menu (`main_menu()`, under `show_banner`, 50% height; small menus keep compact heights): Tìm phim, Xem tiếp, Khám phá, Yêu thích,
-Tải về, Cài đặt. The main loop `case` matches labels by substring; an empty choice (Esc) exits.
-- Khám phá (`kham_pha`): "Phim mới cập nhật" (`new_releases`, also `-l`), "Anime mới cập nhật"
-  (`anime_mode`, also `-a`), then every catalog of both addons (`browse_catalog`). In a list,
-  `show_paginated_list` takes an optional filters callback: Ctrl+G picks one of the catalog's
-  genre options (Danh mục / Thể loại / Quốc gia / Năm), passed to the fetch callback as `$2`.
-- Xem tiếp (`continue_watching`): history newest first with "N phút/giờ/ngày trước"; Enter opens
-  the episode list (name = title without its last `" - <episode>"`, src from the URL host),
-  Ctrl+D removes the row; rows from before K20 (slug without `/`) play their URL directly.
-- Cài đặt: Trình phát, Địa chỉ K20, Địa chỉ K20 Anime, Mở thư mục tải về, Xóa cache.
+Plain fzf, full screen, `--layout=reverse`, no borders, labels or icons; the only colors are
+dim secondary text and fzf's own highlights. fzf >= 0.66 gets `--gutter= ` (else a `▌` column).
+- Home (`home`, also `-s`): one `--phony` list fed by the search script. Under two letters it
+  prints the history (one row per title, newest first, "Tập N · N phút/giờ/ngày trước"; pre-K20
+  rows have no id, their playlist URL stands in and plays directly), from two letters
+  on the search results. Enter opens (`open_choice`); `--expect` keys open the rest:
+  ^L `new_releases` (also `-l`), ^A `anime_mode` (also `-a`), ^B `kham_pha` (the KKPhim and
+  NguonC catalogs, `browse_catalog`, ←/→ pages), ^S `favorites` (rows go through
+  `format_movie_items`, so the preview works; ^X removes), ^D `view_downloads` (also `-d`),
+  ^O `settings`, ^X removes a history row (`rewrite_rows`). Esc (130) or an fzf error (2, no terminal) quits.
+- Cài đặt: Trình phát, Bản phát ưu tiên (`select_version_pref`), Mở thư mục tải về, Xóa cache.
+- Preview: title, poster (chafa), one line "year · providers · country · runtime", genres dim,
+  then the synopsis with HTML tags and common entities removed.
 - No list shows row numbers; hidden columns carry what a choice needs (e.g. the stream
-  index after a tab in `resolve_k20_stream`).
+  playlist and headers after the label in `resolve_stream`).
 
 ## Runtime config
 
 `~/.config/sudachi/`:
-- `config` — `PLAYER_DEFAULT` (mpv/vlc), `K20_URL`, `K20_ANIME_URL` (bare http(s) origins checked by
-  `k20_url_ok`; written only when they differ from `K20_DEFAULT`/`K20_ANIME_DEFAULT`, so a newer
-  default reaches everyone else; Cài đặt edits them via `edit_k20_url`, which also drops the JSON
-  cache). K20 has already lost a domain once (`sc.k-20.xyz` stopped resolving). Endpoint matching
-  in `stream_url` / `continue_watching` uses these variables, never a hardcoded host. Keys from
-  older versions are ignored.
-- `history.log` (`timestamp|title|slug|url|ep`), `favorites.log` (`timestamp|title|slug|||src`),
-  `progress.log` (`slug|ep`) — pipe-delimited; `sanitize_field` cleans display fields.
+- `config` — `PLAYER_DEFAULT` (mpv/vlc), `VERSION_PREF` (Vietsub / Lồng Tiếng / Thuyết Minh,
+  written only when set). Keys from older versions (`K20_URL`, ...) are ignored.
+- `history.log` (`timestamp|title|id|episode id|ep`), `favorites.log` (`timestamp|title|id`;
+  older rows carry two empty columns and `k20`, which nothing reads), `progress.log` (`id|ep`) — pipe-delimited; `sanitize_field` cleans display fields.
 
-`${XDG_CACHE_HOME:-~/.cache}/sudachi/`: `call_api` JSON per URL md5 (3600s TTL; error bodies
-and `{"meta":null}` are never cached), `desc/` preview meta + posters (deleted at startup after 30 days unused), `downloads/`
+`${XDG_CACHE_HOME:-~/.cache}/sudachi/`: `get` JSON per URL md5 (one hour; startup deletes
+older ones; `{"status":false}` and `{"error":…}` answers are never cached), `desc/` posters
+and `playlists/` (deleted at startup after 30 days unused), `downloads/`
 (`tasks.log` rows `title|file|log`, exit status in `<log>.rc`; yt-dlp ignores SIGHUP so
-closing the terminal keeps it running), `debug.log` (never rotated). Xóa cache empties it,
+closing the terminal keeps it running). Xóa cache empties it,
 drops finished/dead downloads (`download_running`) with their logs, and removes the old
 `~/.config/sudachi/cache` of earlier versions.
 
@@ -163,7 +164,7 @@ drops finished/dead downloads (`download_running`) with their logs, and removes 
 - **FZF_OPTS** global array — all fzf calls reuse it.
 - **Temp scripts**: `create_preview_script` / `create_search_script` write standalone scripts
   under `$CACHE/` with values baked in at creation time; helpers are embedded with
-  `declare -f` (`format_movie_items`, `parse_k20_items`) and must stay self-contained.
+  `declare -f` (`get`, `kkphim_list`, `meta`, ...) and must stay self-contained.
 - **All UI text is Vietnamese**; English only in code comments.
-- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (48 cases,
+- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (41 cases,
   stubs via `fake_bin`). CI runs `bash -n`, `shellcheck -S warning` (both files) and the suite.

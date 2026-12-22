@@ -10,12 +10,12 @@
   <a href="#c%C3%A0i-%C4%91%E1%BA%B7t"><img src="https://img.shields.io/badge/shell-bash-89e051.svg" alt="Bash" /></a>
 </p>
 
-Trình phim/TV/anime phụ đề Việt chạy thẳng trong terminal: tìm phim, chọn tập, phát bằng `mpv`/`vlc`, tải tập về máy. Nguồn phim lấy từ KKPhim và các addon K20, đã lọc quảng cáo.
+Trình phim/TV/anime phụ đề Việt chạy thẳng trong terminal: tìm phim, chọn tập, phát bằng `mpv`/`vlc`, tải tập về máy. Nguồn phim lấy thẳng từ KKPhim và NguonC, đã lọc quảng cáo.
 
 ## Điểm chính
 
-- **Nhiều nguồn**: KKPhim (gọi thẳng), VSMov, NguonC và AnimeVietsub (qua K20); tìm kiếm gộp, lọc quảng cáo
-- **Duyệt và lọc**: danh mục KKPhim và K20; danh mục K20 lọc theo danh mục, thể loại, quốc gia, năm
+- **Hai nguồn**: KKPhim và NguonC; tìm kiếm gộp, lọc quảng cáo
+- **Duyệt**: phim mới, anime mới, phim bộ, phim lẻ, hoạt hình, TV shows
 - **Tải tập**: `yt-dlp` tải song song nhiều đoạn, thông báo desktop khi xong
 - **Poster trong terminal**: preview bằng `chafa` (Kitty/Sixel)
 - **Lịch sử, yêu thích, xem tiếp**: mở lại đúng tập; `mpv` nhớ chỗ đang xem dở
@@ -71,8 +71,8 @@ alias sudachi='bash -c "$(curl -sL https://raw.githubusercontent.com/KabosuNeko/
 ## Cách dùng
 
 ```bash
-sudachi                # Mở menu TUI
-sudachi -s "tên phim"  # Tìm kiếm phim trực tiếp
+sudachi                # Mở màn hình chính
+sudachi -s "tên phim"  # Mở màn hình chính, tìm sẵn tên phim
 sudachi -c             # Xem tiếp tập gần nhất
 sudachi -l             # Danh sách phim mới
 sudachi -a             # Danh mục anime
@@ -80,14 +80,22 @@ sudachi -d             # Tiến độ và danh sách tải phim
 sudachi -h             # Trợ giúp
 ```
 
-### Menu
+### Màn hình chính
 
-- **Tìm phim**: gõ để tìm trong KKPhim, VSMov, NguonC và danh sách K20 Anime
-- **Xem tiếp**: phim đã xem gần đây kèm tập và thời gian; Enter mở danh sách tập ở đúng tập kế, Ctrl+D xóa
-- **Khám phá**: phim mới, anime mới, danh mục KKPhim và K20; trong danh mục K20 bấm **Ctrl+G** để lọc theo thể loại, quốc gia, năm
-- **Yêu thích**, **Tải về**, **Cài đặt**
+Mở lên là thấy danh sách đang xem dở (mới nhất trước, kèm tập và thời gian). Gõ từ 2 chữ trở lên là tìm cùng lúc trong KKPhim và NguonC; Enter mở danh sách tập, con trỏ nằm sẵn ở tập kế tiếp.
 
-Esc luôn quay lại màn trước; Esc ở menu chính để thoát.
+| Phím | Chức năng |
+| :--- | :--- |
+| **Ctrl+L** | Phim mới cập nhật |
+| **Ctrl+A** | Anime mới cập nhật (hoạt hình Nhật của KKPhim) |
+| **Ctrl+B** | Khám phá: danh mục KKPhim và NguonC (←/→ chuyển trang) |
+| **Ctrl+S** | Yêu thích (Ctrl+X xóa) |
+| **Ctrl+D** | Tải về |
+| **Ctrl+O** | Cài đặt |
+| **Ctrl+X** | Xóa phim khỏi lịch sử |
+| **Esc** | Thoát |
+
+Ở các màn khác, Esc quay lại màn trước.
 
 ### Phím tắt (chọn tập)
 
@@ -95,6 +103,7 @@ Esc luôn quay lại màn trước; Esc ở menu chính để thoát.
 | :--- | :--- |
 | **Enter** | Phát tập |
 | **Tab** | Tải tập (`~/Downloads/Sudachi-Downloaded`) |
+| **Ctrl+Space** | Đánh dấu nhiều tập rồi bấm Tab để tải lần lượt từng tập |
 | **Ctrl+F** | Thêm vào yêu thích |
 | **Esc** | Quay lại / thoát |
 
@@ -104,21 +113,17 @@ Tự tạo tại `~/.config/sudachi/`:
 
 | File | Nội dung |
 |---|---|
-| `config` | Trình phát (`PLAYER_DEFAULT=mpv` hoặc `vlc`); địa chỉ addon nếu K20 đổi tên miền (`K20_URL=`, `K20_ANIME_URL=`, sửa được trong Cài đặt) |
+| `config` | Trình phát (`PLAYER_DEFAULT=mpv` hoặc `vlc`); bản phát ưu tiên (`VERSION_PREF=Vietsub`, `Lồng Tiếng` hoặc `Thuyết Minh`, chọn trong Cài đặt) |
 | `history.log` · `favorites.log` · `progress.log` | Lịch sử xem, yêu thích, tập đang xem dở |
 | `~/.cache/sudachi/` | Cache API, poster và log tải (`Cài đặt → Xóa cache` để dọn, kể cả các lượt tải đã xong) |
 
 ## Nguồn phim
 
-Phim lấy từ API của KKPhim và hai addon Stremio của K20:
+Phim lấy thẳng từ API của **KKPhim** (`phimapi.com`) và **NguonC** (`phim.nguonc.com`). Tìm kiếm hỏi cùng lúc cả hai; cùng một phim ở cả hai kho chỉ hiện một dòng kèm danh sách kho, ví dụ `[kkphim, nguonc]`, và khi mở sẽ hỏi chọn nguồn. Trước 12/2026 Sudachi đọc các kho này qua addon K20; addon đó đã chết (`sc.k-20.xyz` mất tên miền, K20 Anime ngừng cập nhật) nên Sudachi không dùng K20 nữa, nhưng lịch sử và yêu thích KKPhim/NguonC từ thời K20 vẫn mở được.
 
-- **KKPhim** (`phimapi.com`): gọi thẳng, vẫn chạy khi K20 chết.
-- **K20** (`sc.k-20.xyz`, mất tên miền từ 12/2026): VSMov, NguonC, STP, CLBPX. Tìm kiếm hỏi cùng lúc KKPhim, VSMov và NguonC; cùng một phim ở nhiều kho chỉ hiện một dòng kèm danh sách kho, ví dụ `[kkphim, nguonc]`, và khi mở sẽ hỏi chọn nguồn.
-- **K20 Anime** (`anime.k-20.xyz`): AnimeVietsub, dùng cho mục Anime và Duyệt. Addon này không tự tìm kiếm được, nên Sudachi lưu sẵn danh sách khoảng 250 phim nó đang hiển thị (làm mới mỗi giờ) và tìm trong đó; kết quả có nhãn `[animevietsub]`. Ảnh bìa, thể loại và tóm tắt (tiếng Anh) lấy từ Kitsu vì K20 Anime không có tóm tắt và CDN ảnh của AnimeVietsub hay bị nhà mạng chặn. Nhiều phim cũ K20 Anime không còn link phát.
+Riêng KKPhim, Sudachi tự dựng lại playlist: bỏ quảng cáo chèn, giữ các đoạn `convertv` (cảnh phim thật có chữ tài trợ đè lên, khoảng 25 giây mỗi tập). Với mpv, Sudachi ghép các đoạn bằng EDL (file dòng thời gian của mpv) nên đồng hồ chạy liền và tua đúng cả trong đoạn `convertv`; đổi lại, mở tập KKPhim chậm hơn vài giây. VLC không đọc được EDL nên tua ngay trong đoạn `convertv` có thể nhảy sai. NguonC cần `python3` để chạy một proxy cục bộ (CDN của NguonC không phục vụ mpv/yt-dlp trực tiếp). Khi một tập có nhiều bản (Vietsub, Lồng tiếng, Thuyết minh), Sudachi hỏi chọn bản nào, trừ khi đã đặt **Bản phát ưu tiên** trong Cài đặt. Playlist KKPhim bị mã hóa thì phát nguyên bản, không lọc quảng cáo.
 
-K20 lọc quảng cáo trên server. Riêng KKPhim, Sudachi tự dựng lại playlist: bỏ quảng cáo chèn, giữ các đoạn `convertv` (cảnh phim thật có chữ tài trợ đè lên, khoảng 25 giây mỗi tập). Với mpv, Sudachi ghép các đoạn bằng EDL (file dòng thời gian của mpv) nên đồng hồ chạy liền và tua đúng cả trong đoạn `convertv`; đổi lại, mở tập KKPhim chậm hơn vài giây. VLC không đọc được EDL nên tua ngay trong đoạn `convertv` có thể nhảy sai. Không cần ffmpeg hay python. Khi một tập có nhiều bản (Vietsub, Thuyết minh), Sudachi hỏi chọn bản nào.
-
-Các nguồn đều là bên thứ ba và có thể đổi hoặc chết bất cứ lúc nào. Lịch sử và yêu thích từ phiên bản cũ (PhimAPI, VSMov, NguonC tự làm) có thể không mở được nữa; xóa bằng Ctrl+D trong Yêu thích.
+Các nguồn đều là bên thứ ba và có thể đổi hoặc chết bất cứ lúc nào. Lịch sử và yêu thích VSMov, AnimeVietsub hay từ các phiên bản cũ hơn có thể không mở được nữa; xóa bằng Ctrl+D trong Yêu thích.
 
 ## Credits
 

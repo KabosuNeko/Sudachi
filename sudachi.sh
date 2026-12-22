@@ -8,53 +8,31 @@ PROGRESS="$CONF/progress.log"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/sudachi"
 CONFIG_FILE="$CONF/config"
 PLAYER_DEFAULT="mpv"
+# Version picked without asking when an episode has several: "" (ask), Vietsub, Lồng Tiếng, Thuyết Minh.
+VERSION_PREF=""
 
-# K20 Stremio addons: VSMov/NguonC and AnimeVietsub, ads stripped server-side.
-# Defaults; K20 moves domains, so config can override both (K20_URL, K20_ANIME_URL).
-K20_DEFAULT="https://sc.k-20.xyz"
-K20_ANIME_DEFAULT="https://anime.k-20.xyz"
-API_K20="$K20_DEFAULT"
-API_K20_ANIME="$K20_ANIME_DEFAULT"
-# K20 answers 404 to curl's default User-Agent.
-UA="Sudachi"
-# KKPhim's own public API: works without K20 (see k20_get).
+# Titles are "kkphim:<slug>" or "nguonc:<slug>", episodes add ":<episode slug>".
 API_KKPHIM="https://phimapi.com"
-# Kitsu (the anime catalog Stremio uses) supplies covers and synopses that K20 Anime lacks.
-KITSU_SEARCH="https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-list"
+API_NGUONC="https://phim.nguonc.com/api"
+# NguonC's player answers 403 to curl's default User-Agent.
+UA="Sudachi"
 
 mkdir -p "$CONF" "$DL" "$CACHE"
-ANIME_INDEX="$CACHE/anime-index.txt"
 touch "$HIST" "$FAV" "$PROGRESS"
-# Preview meta and posters pile up for every title hovered; drop ones unused for 30 days.
+# Rows saved through the K20 addons (until December 2026) name titles "series/<id>"
+# and episodes by addon URLs ".../stream/series/<id>.json": reduce both to the id.
+if grep -qE '(^|\|)(series|movie)/' "$HIST" "$FAV" "$PROGRESS"; then
+    sed -i -E 's#[a-z]+://[^|]*/stream/(series|movie)/([^|]*)\.json#\2#g; s#(^|\|)(series|movie)/#\1#g' "$HIST" "$FAV" "$PROGRESS"
+fi
 find "$CACHE/desc" "$CACHE/playlists" -type f -mtime +30 -delete 2>/dev/null
+find "$CACHE" -maxdepth 1 -name '*.json' -mmin +60 -delete 2>/dev/null
 
 TEMP_FILES=()
-
-I_SEARCH="󱇓 "
-I_NEW="󰎁 "
-I_BROWSE="󰖟 "
-I_HIST="󰋚 "
-I_FAV="󰋑 "
-I_SETTINGS="󰒓 "
-I_DIR=" "
-I_DOWN="󰇚 "
-I_ANIME=" "
-I_PLAYER=" "
-I_CACHE="󰃢 "
 
 C_G='\033[1;32m'
 C_Y='\033[1;33m'
 C_C='\033[0;36m'
-C_M='\033[1;35m'
 C_R='\033[0m'
-
-# k20_base <src> -- addon base URL for a source tag.
-k20_base() {
-    case "$1" in
-        k20anime) printf '%s' "$API_K20_ANIME" ;;
-        *)        printf '%s' "$API_K20" ;;
-    esac
-}
 
 load_settings() {
     local line key value
@@ -74,75 +52,45 @@ load_settings() {
         value="${value%\'}"
         value="${value#\'}"
 
-        # Keys from older versions (QUALITY, AD_BLOCK, SOURCE, SEARCH_SOURCES) are ignored.
+        # Keys from older versions (QUALITY, AD_BLOCK, SOURCE, STREAM_URL, ...) are ignored.
         case "$key" in
             PLAYER_DEFAULT) [[ "$value" == mpv || "$value" == vlc ]] && PLAYER_DEFAULT="$value" ;;
-            K20_URL)        k20_url_ok "$value" && API_K20="${value%/}" ;;
-            K20_ANIME_URL)  k20_url_ok "$value" && API_K20_ANIME="${value%/}" ;;
+            VERSION_PREF)   [[ "$value" == Vietsub || "$value" == "Lồng Tiếng" || "$value" == "Thuyết Minh" ]] && VERSION_PREF="$value" ;;
         esac
     done < "$CONFIG_FILE"
 }
 
-# k20_url_ok <url> -- only a bare http(s) origin: it is spliced into URLs and
-# shell patterns.
-k20_url_ok() {
-    [[ "$1" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]
-}
-
-# Addresses are written only when changed, so a newer default reaches users
-# who never set one.
 save_settings() {
     {
         printf 'PLAYER_DEFAULT=%s\n' "$PLAYER_DEFAULT"
-        [[ "$API_K20" != "$K20_DEFAULT" ]] && printf 'K20_URL=%s\n' "$API_K20"
-        [[ "$API_K20_ANIME" != "$K20_ANIME_DEFAULT" ]] && printf 'K20_ANIME_URL=%s\n' "$API_K20_ANIME"
+        [[ -n "$VERSION_PREF" ]] && printf 'VERSION_PREF=%s\n' "$VERSION_PREF"
     } > "$CONFIG_FILE"
 }
 
-# Input: name|year|country|provider|slug|poster[|src[|alternatives]]. Output prepends the display column.
+# List rows are name|year|provider|id|poster[|alternatives]; this prepends the
+# display column, so fzf shows field 1 and hands back the rest.
 format_movie_items() {
-    awk -F'|' '
-    {
-        display_tag = ""
-        if ($2 != "" && $2 != "N/A") {
-            display_tag = "  \033[0;34m·\033[0m  \033[0;35m" $2 "\033[0m"
-        }
-        if ($4 != "" && $4 != "N/A") {
-            display_tag = display_tag "  \033[0;36m[" $4 "]\033[0m"
-        }
-        display = sprintf("\033[1;37m%s\033[0m%s", $1, display_tag)
-        printf "%s|%s|%s|%s|%s|%s|%s|%s|%s\n", display, $1, $2, $3, $4, $5, $6, $7, $8
+    awk -F'|' '{
+        tag = ($2 == "" ? "" : "  " $2) ($3 == "" ? "" : "  " $3)
+        printf "%s%s|%s\n", $1, (tag == "" ? "" : "\033[2m" tag "\033[0m"), $0
     }'
 }
-
 FZF_OPTS=(
     "--ansi"
-    "--border=rounded"
-    "--border-label= 🍙 Sudachi "
-    "--border-label-pos=2"
-    "--margin=1,2"
-    "--padding=0,1"
-    "--layout=reverse-list"
-    "--info=inline"
+    "--layout=reverse"
+    "--info=inline-right"
+    "--pointer=>"
+    "--marker=*"
+    "--ellipsis=…"
     # noinfo keeps the preview's scroll counter off the end of the title line;
     # list wrapping is added by check_dependencies, which knows the fzf version.
-    "--preview-window=right:50%:rounded:wrap:noinfo"
-    "--preview-label= 󰟴 Chi tiết "
-
-    "--pointer=❯ "
-    "--marker=● "
-    "--ellipsis=…"
-
-    "--color=bg:-1,bg+:-1,gutter:-1"
-    "--color=fg:7,fg+:15"
-    "--color=hl:178,hl+:220"
-    "--color=border:239,label:75"
-    "--color=prompt:81,pointer:81,marker:149"
-    "--color=spinner:114,info:244,header:111"
-    "--color=preview-fg:7,preview-border:239,preview-label:75,preview-scrollbar:239"
-    "--color=query:15"
+    "--preview-window=right,50%,wrap,noinfo,border-left"
+    "--color=bg+:-1,gutter:-1,border:8,header:8,info:8,hl:3,hl+:3,pointer:3,marker:2"
 )
 
+
+# ver_ge <min> <version>
+ver_ge() { [[ "$(printf '%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
 
 check_dependencies() {
     local missing=()
@@ -154,18 +102,20 @@ check_dependencies() {
         local fzf_version
         fzf_version=$(fzf --version | cut -d' ' -f1)
         # --with-nth '{1}' templates need fzf 0.60; Debian 12 ships 0.38.
-        if [[ "$(printf '0.60\n%s\n' "$fzf_version" | sort -V | head -1)" != "0.60" ]]; then
+        if ! ver_ge 0.60 "$fzf_version"; then
             echo -e "${C_Y}⚠ fzf ${fzf_version} quá cũ, Sudachi cần fzf >= 0.60.${C_R}"
             echo -e "${C_C}  Tải bản mới: https://github.com/junegunn/fzf/releases${C_R}"
             exit 1
         fi
         # Long titles wrap instead of ending in "…"; whole words since fzf 0.68.
-        if [[ "$(printf '0.68\n%s\n' "$fzf_version" | sort -V | head -1)" == "0.68" ]]; then
+        if ver_ge 0.68 "$fzf_version"; then
             FZF_OPTS+=("--wrap=word")
         else
             FZF_OPTS+=("--wrap")
         fi
-        return
+        # fzf 0.66 draws a "▌" gutter beside every row unless told otherwise.
+        ver_ge 0.66 "$fzf_version" && FZF_OPTS+=("--gutter= ")
+        return 0
     fi
     echo -e "${C_Y}⚠ Thiếu các gói bắt buộc: ${missing[*]}${C_R}"
     echo -e "${C_C}Vui lòng cài đặt trước khi chạy Sudachi.${C_R}"
@@ -189,19 +139,8 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 
-log_debug() {
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$CACHE/debug.log"
-}
-
 hash_url() {
     printf '%s' "$1" | md5sum | cut -d' ' -f1
-}
-
-is_cache_fresh() {
-    local mtime now
-    mtime=$(stat -c %Y "$1" 2>/dev/null) || return 1
-    printf -v now '%(%s)T' -1
-    (( now - mtime < $2 ))
 }
 
 sanitize_field() {
@@ -212,97 +151,119 @@ sanitize_field() {
     printf '%s' "$value"
 }
 
-# call_api <url> -- JSON body, cached for an hour; 1 after three failed tries.
-# k20_get <addon-url> [curl options] -- fetch addon JSON. KKPhim ids and the
-# phimapi-* catalogs are answered by KKPhim's own API in the addon's format: K20
-# only relayed them under the same slugs, so old history and favorites still open.
-# Embedded in the preview and search scripts.
-k20_get() {
-    local url="$1" path id slug ep="" page=1 res
-    shift
-    path="${url#*://*/}"
-    path="${path%.json}"
-    case "$path" in
-        meta/*/kkphim:*|stream/*/kkphim:*)
-            id="${path#*/kkphim:}"
-            slug="${id%%:*}"
-            [[ "$id" == *:* ]] && ep="${id#*:}"
-            res=$(curl -fsS -A "$UA" "$@" "$API_KKPHIM/phim/$slug") || return 1
-            if [[ "$path" == stream/* ]]; then
-                jq -c --arg ep "$ep" '{streams: [.episodes[]? | .server_name as $s
-                    | first(.server_data[]? | select(($ep == "" or .slug == $ep) and (.link_m3u8 // "") != ""))
-                    | {name: "KKPhim", title: $s, url: .link_m3u8}]}' <<< "$res"
-            else
-                # Vietsub and dubbed servers list the same episodes: one row per slug.
-                jq -c --arg id "kkphim:$slug" '
-                    (reduce (.episodes[]?.server_data[]? | select((.link_m3u8 // "") != "")) as $e ({seen: {}, list: []};
-                        if .seen[$e.slug] then . else .seen[$e.slug] = true | .list += [{id: "\($id):\($e.slug)", title: $e.name}] end)
-                    ).list as $videos
-                    | .movie | select(.) | {meta: {id: $id, type: "series", name, description: .content, runtime: .time, poster: .poster_url,
-                        country: [.country[]?.name], genres: [.category[]?.name], videos: $videos}}' <<< "$res"
-            fi
-            ;;
-        catalog/*/phimapi-*)
-            id="${path#*/phimapi-}"
-            [[ "$id" == */skip=* ]] && page=$(( ${id#*/skip=} / 24 + 1 ))
-            case "$id" in
-                search/search=*) url="v1/api/tim-kiem?keyword=${id#*=}&limit=24" ;;
-                phim-moi*)       url="danh-sach/phim-moi-cap-nhat-v3?page=$page&limit=24" ;;
-                *)               url="v1/api/danh-sach/${id%%/*}?page=$page&limit=24" ;;
-            esac
-            res=$(curl -fsS -A "$UA" "$@" "$API_KKPHIM/$url") || return 1
-            jq -c '{metas: [(.items // .data.items // [])[] | {id: "kkphim:\(.slug)", type: "series", name,
-                releaseInfo: (.year // "N/A" | tostring),
-                poster: (.poster_url // "" | if . == "" or startswith("http") then . else "https://phimimg.com/" + . end)}]}' <<< "$res"
-            ;;
-        *) curl -fsS -A "$UA" "$@" "$url" ;;
-    esac
+# fetch [curl options] <url> -- every API request; retried because the APIs drop
+# requests now and then.
+fetch() {
+    curl -fsS -A "$UA" --connect-timeout 10 --max-time 20 --retry 2 --retry-delay 1 "$@"
 }
 
-call_api() {
-    local url="$1" cache_file res attempt
-    cache_file="$CACHE/$(hash_url "$url").json"
-
-    if is_cache_fresh "$cache_file" 3600; then
-        cat "$cache_file"
-        return
-    fi
-    for attempt in 1 2 3; do
-        res=$(k20_get "$url" --connect-timeout 10 --max-time 30 2>/dev/null)
-        # K20 answers unknown ids with HTTP 200 and {"meta":null}.
-        if jq -e 'type == "object" and (has("error") | not) and ((has("meta") | not) or .meta != null)' <<< "$res" >/dev/null 2>&1; then
-            printf '%s\n' "$res" > "$cache_file"
-            printf '%s\n' "$res"
-            return
+# get <url> [curl options] -- fetch, cached for an hour (startup deletes older
+# answers). The part file ends in .json so startup also cleans up a killed fetch.
+get() {
+    local f part
+    f="$CACHE/$(hash_url "$1").json"
+    if [[ -z "$(find "$f" -mmin -60 2>/dev/null)" ]]; then
+        part="${f%.json}-$BASHPID.json"
+        # Error answers ({"status": false}, {"error": ...}) are not cached.
+        if ! fetch "${@:2}" "$1" > "$part" 2>/dev/null \
+            || ! jq -e 'type == "object" and .status != false and (has("error") | not)' "$part" >/dev/null 2>&1; then
+            rm -f "$part"
+            return 1
         fi
-        log_debug "call_api attempt $attempt failed for $url"
-        [[ $attempt -lt 3 ]] && sleep 1
-    done
-
-    log_debug "call_api all 3 attempts failed for $url — response: ${res:0:200}"
-    return 1
+        mv "$part" "$f"
+    fi
+    cat "$f"
 }
 
-# parse_k20_items <json> -- name|year|N/A|provider|<type>/<id>|poster; the
-# provider (kkphim, vsmov, ...) fills the episode column shown in brackets.
-# The slug carries the type so /meta/<slug>.json needs no extra field.
-parse_k20_items() {
-    jq -r '.metas[]? |
-        "\(.name)|\(.releaseInfo // "N/A")|N/A|\(.id | split(":")[0])|\(.type)/\(.id)|\(.poster // "")"' <<< "$1" 2>/dev/null
+# kkphim_list <api path> <page> [curl options] -- list rows. Past the last page
+# KKPhim answers with page 1 again; nothing is printed then.
+kkphim_list() {
+    local sep='?'
+    [[ "$1" == *\?* ]] && sep='&'
+    get "$API_KKPHIM/$1${sep}page=$2&limit=24" "${@:3}" | jq -r --argjson p "$2" '
+        select(((.pagination // .data.params.pagination).currentPage // $p) == $p)
+        | (.items // .data.items)[]?
+        | "\(.name | gsub("[|\n]"; "-"))|\(.year // "")|kkphim|kkphim:\(.slug)|\(.poster_url // ""
+            | if . == "" or startswith("http") then . else "https://phimimg.com/" + . end)"'
 }
 
-# group_results -- merge search rows (name|year|N/A|provider|<type>/<id>|poster[|src])
-# that are one title on several providers of the same addon (src, default k20).
-# Rows match on src and year plus any " / " part of the name, lowercased, without
-# audio tags and punctuation. Output keeps src and adds the alternatives
-# "slug~name^slug~name" for the source picker.
+# nguonc_list <api path> <page> [curl options] -- list rows; past the last page
+# NguonC answers 422.
+nguonc_list() {
+    local sep='?'
+    [[ "$1" == *\?* ]] && sep='&'
+    get "$API_NGUONC/$1${sep}page=$2" "${@:3}" | jq -r '.items[]?
+        | "\(.name | gsub("[|\n]"; "-"))|\(.year // "")|nguonc|nguonc:\(.slug)|\(
+            if (.poster_url // "") != "" then .poster_url else (.thumb_url // "") end)"'
+}
+
+# meta <id> [curl options] -- {name, description, runtime, poster, country,
+# genres, videos: [{id, title}]}; Vietsub and dubbed servers list the same
+# episodes, so each episode slug appears once.
+meta() {
+    [[ "$1" =~ ^(kkphim|nguonc):([A-Za-z0-9_.-]+) ]] || return 1
+    "${BASH_REMATCH[1]}_meta" "${BASH_REMATCH[2]}" "${@:2}"
+}
+
+kkphim_meta() {
+    get "$API_KKPHIM/phim/$1" "${@:2}" | jq -ce --arg id "kkphim:$1" '
+        (reduce (.episodes[]?.server_data[]? | select((.link_m3u8 // "") != "")) as $e ({};
+            .[$e.slug] //= $e.name) | to_entries | map({id: "\($id):\(.key)", title: .value})) as $videos
+        | .movie | select(.) | {name, description: .content, runtime: .time, poster: .poster_url,
+            country: [.country[]?.name], genres: [.category[]?.name], videos: $videos}'
+}
+
+nguonc_meta() {
+    get "$API_NGUONC/film/$1" "${@:2}" | jq -ce --arg id "nguonc:$1" '
+        (reduce (.movie.episodes[]?.items[]? | select((.embed // "") != "")) as $e ({};
+            .[$e.slug] //= $e.name) | to_entries | map({id: "\($id):\(.key)", title: .value})) as $videos
+        | .movie | select(.) | [(.category // {})[]] as $c
+        | {name, description, runtime: .time,
+            poster: (if (.poster_url // "") != "" then .poster_url else .thumb_url end),
+            country: [$c[] | select(.group.name == "Quốc gia") | .list[].name],
+            genres: [$c[] | select(.group.name == "Thể loại") | .list[].name], videos: $videos}'
+}
+
+# streams <episode id> -- one line per version: label<TAB>playlist[<TAB>header]...
+# Never cached: NguonC playlists expire within minutes.
+streams() {
+    [[ "$1" =~ ^(kkphim|nguonc):([A-Za-z0-9_.-]+)(:([A-Za-z0-9_.-]+))?$ ]] || return 1
+    "${BASH_REMATCH[1]}_streams" "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]}"
+}
+
+kkphim_streams() {
+    fetch "$API_KKPHIM/phim/$1" | jq -r --arg ep "$2" '.episodes[]? | .server_name as $s
+        | first(.server_data[]? | select(($ep == "" or .slug == $ep) and (.link_m3u8 // "") != ""))
+        | "KKPhim · \($s)\t\(.link_m3u8)"'
+}
+
+# A NguonC playlist is handed out by the episode's embed page (POST "bootstrap")
+# and needs that page's Origin/Referer; nguonc_proxy_start sends them.
+nguonc_streams() {
+    local server embed host boot playlist
+    while IFS=$'\t' read -r server embed; do
+        # The host goes into a URL and headers: only a plain hostname passes.
+        [[ "$embed" =~ ^https://([A-Za-z0-9.-]+)/embed\.php\?hash=([A-Za-z0-9]+)$ ]] || continue
+        host="https://${BASH_REMATCH[1]}"
+        boot=$(fetch -H "Origin: $host" -H "Referer: $host/" -H 'Content-Type: application/json' \
+            -d '{"action":"bootstrap","referrer":"https://phim.nguonc.com/","frame_origins":["https://phim.nguonc.com"],"request_grant":true,"playlist_format":"hls","pretty_url":true,"path_chunks":true,"bootstrap_format":"json"}' \
+            "$host/embed.php?hash=${BASH_REMATCH[2]}") || continue
+        playlist=$(jq -r 'select(.turnstileEnabled != true and .preissued.playlistFormat == "hls") | .preissued.playlist // empty' <<< "$boot" 2>/dev/null)
+        [[ -n "$playlist" ]] || continue
+        printf 'NguonC · %s\t%s\tOrigin: %s\tReferer: %s/\tUser-Agent: %s\n' "$server" "$playlist" "$host" "$host" "$UA"
+    done < <(fetch "$API_NGUONC/film/$1" | jq -r --arg ep "$2" '.movie.episodes[]? | .server_name as $s
+        | first(.items[]? | select($ep == "" or .slug == $ep)) | "\($s)\t\(.embed // "")"')
+}
+
+# group_results -- merge search rows that are one title on both sources: same
+# year and any " / " part of the name, lowercased, without audio tags and
+# punctuation. Adds the alternatives "id~name^id~name" for the source picker.
 group_results() {
     local -A group_of=()
-    local -a names=() years=() provs=() slugs=() posters=() alts=() srcs=() keys=() words=()
-    local name year provider slug poster src rest part key g n=0 i
-    while IFS='|' read -r name year _ provider slug poster src; do
-        [[ -n "$slug" ]] || continue
-        src="${src:-k20}"
+    local -a names=() years=() provs=() ids=() posters=() alts=() keys=() words=()
+    local name year provider id poster rest part key g n=0 i
+    while IFS='|' read -r name year provider id poster; do
+        [[ -n "$id" ]] || continue
         name="${name//[~^]/-}"
         keys=()
         rest="$name / "
@@ -314,7 +275,7 @@ group_results() {
             part="${part//(lồng tiếng)/}"
             part="${part//(thuyết minh)/}"
             read -ra words <<< "${part//[[:punct:]]/ }"
-            [[ ${#words[@]} -gt 0 ]] && keys+=("$src|$year|${words[*]}")
+            [[ ${#words[@]} -gt 0 ]] && keys+=("$year|${words[*]}")
         done
         g=""
         for key in "${keys[@]}"; do
@@ -323,109 +284,55 @@ group_results() {
         if [[ -z "$g" ]]; then
             g=$n
             n=$((n + 1))
-            names[g]="$name"; years[g]="$year"; provs[g]="$provider"; srcs[g]="$src"
-            slugs[g]="$slug"; posters[g]="$poster"; alts[g]="$slug~$name"
+            names[g]="$name"; years[g]="$year"; provs[g]="$provider"
+            ids[g]="$id"; posters[g]="$poster"; alts[g]="$id~$name"
         else
             [[ ", ${provs[g]}, " == *", $provider, "* ]] || provs[g]+=", $provider"
             [[ -z "${posters[g]}" ]] && posters[g]="$poster"
-            alts[g]+="^$slug~$name"
+            alts[g]+="^$id~$name"
         fi
         for key in "${keys[@]}"; do
             group_of[$key]=$g
         done
     done
     for ((i = 0; i < n; i++)); do
-        printf '%s|%s|N/A|%s|%s|%s|%s|%s\n' "${names[i]}" "${years[i]}" "${provs[i]}" "${slugs[i]}" "${posters[i]}" "${srcs[i]}" "${alts[i]}"
+        printf '%s|%s|%s|%s|%s|%s\n' "${names[i]}" "${years[i]}" "${provs[i]}" "${ids[i]}" "${posters[i]}" "${alts[i]}"
     done
 }
-
-# k20_catalog <src> <type/catalog-id> <page> [genre] -- one page tagged with src.
-k20_catalog() {
-    local base extra="" first res n
-    base=$(k20_base "$1")
-    [[ -n "${4:-}" ]] && extra="genre=$(jq -rn --arg g "$4" '$g | @uri')"
-    first=$(call_api "$base/catalog/$2${extra:+/$extra}.json") || return
-    res="$first"
-    if (( $3 > 1 )); then
-        # shortcut: assumes every page is as long as page 1, true for the K20 catalogs seen so far.
-        n=$(jq '.metas | length' <<< "$first")
-        res=$(call_api "$base/catalog/$2/${extra:+$extra&}skip=$(( ($3 - 1) * n )).json") || return
-        # K20 Anime ignores skip; a repeat of page 1 means there is no next page.
-        [[ "$res" == "$first" ]] && return
-    fi
-    parse_k20_items "$res" | sed "s/\$/|$1/"
-}
-
-# k20anime_index -- K20 Anime ignores search queries, so search reads a local index
-# of every title its catalogs list: each catalog, plain and per genre, fetched in
-# parallel (~130 titles). Rebuilt when older than an hour; a failed build keeps
-# the previous index.
-k20anime_index() {
-    local manifest tmp cat genre extra f i=0
-    local -a pids=()
-    is_cache_fresh "$ANIME_INDEX" 3600 && return 0
-    manifest=$(call_api "$API_K20_ANIME/manifest.json") || return 1
-    tmp=$(mktemp -d "$CACHE/anime-index.XXXXXX") || return 1
-    while IFS='|' read -r cat genre; do
-        extra=""
-        [[ -n "$genre" ]] && extra="/genre=$(jq -rn --arg g "$genre" '$g | @uri')"
-        call_api "$API_K20_ANIME/catalog/$cat$extra.json" > "$tmp/$i" 2>/dev/null &
-        pids+=($!)
-        i=$((i + 1))
-    done < <(jq -r '.catalogs[] | "\(.type)/\(.id)" as $c
-        | ($c + "|"), ([.extra[]? | select(.name == "genre") | .options[]?][] | $c + "|" + .)' <<< "$manifest")
-    # Only these jobs: a plain wait would also block on a running download.
-    (( ${#pids[@]} )) && wait "${pids[@]}"
-    for f in "$tmp"/*; do
-        parse_k20_items "$(<"$f")"
-    # The same id can come back as series and movie from different catalogs.
-    done | awk -F'|' '{ id = $5; sub(/^[^\/]*\//, "", id) } !seen[id]++' > "$ANIME_INDEX.tmp"
-    if [[ -s "$ANIME_INDEX.tmp" ]]; then
-        mv "$ANIME_INDEX.tmp" "$ANIME_INDEX"
-    else
-        rm -f "$ANIME_INDEX.tmp"
-    fi
-    rm -rf "$tmp"
-}
-
-# k20_catalogs -- name|src|type/id for every movie/series catalog of both addons.
-k20_catalogs() {
-    local src
-    for src in k20 k20anime; do
-        call_api "$(k20_base "$src")/manifest.json" | jq -r --arg s "$src" \
-            '.catalogs[] | select(.type == "movie" or .type == "series") | "\(.name)|\($s)|\(.type)/\(.id)"'
-    done
-}
-
-# resolve_k20_stream <stream-json-url> -- set K20_URL/K20_HEADERS; asks via fzf
-# when the addon offers several versions (Vietsub, Thuyết minh, ...).
-resolve_k20_stream() {
-    local json list pick idx=0
-    K20_URL=""
-    K20_HEADERS=()
-    # Not cached like call_api (links should not live an hour), but K20 drops
-    # requests often enough that one failure must not end playback.
-    json=$(k20_get "$1" --connect-timeout 10 --max-time 20 --retry 2 --retry-delay 1 --retry-all-errors 2>/dev/null) || return 1
-    list=$(jq -r '.streams[]? | select(.url) | ("\(.name) · \(.title // "")" | gsub("\n"; " · "))' <<< "$json" 2>/dev/null)
+# resolve_stream <episode id> -- set STREAM_URL/STREAM_HEADERS. With several
+# versions (Vietsub, Lồng Tiếng, ...) takes the first whose label holds
+# VERSION_PREF, else asks; NO_ASK=1 (background downloads) takes the first.
+resolve_stream() {
+    local list line line_label pick=""
+    local -a f
+    STREAM_URL=""
+    STREAM_HEADERS=()
+    list=$(streams "$1" 2>/dev/null)
     [[ -n "$list" ]] || return 1
-    if (( $(wc -l <<< "$list") > 1 )); then
-        # The version index rides in a hidden tab-separated column.
-        pick=$(awk '{ printf "%s\t%d\n", $0, NR - 1 }' <<< "$list" | fzf "${FZF_OPTS[@]}" \
-            --delimiter=$'\t' --with-nth='{1}' --prompt="Bản phát > " --height=40% --header="Chọn bản phát · Esc quay lại") || return 1
-        idx="${pick##*$'\t'}"
+    if [[ -n "$VERSION_PREF" ]]; then
+        while IFS= read -r line; do
+            line_label="${line%%$'\t'*}"
+            # ${,,} lowercases Vietnamese letters too (UTF-8 locale).
+            [[ "${line_label,,}" == *"${VERSION_PREF,,}"* ]] && { pick="$line"; break; }
+        done <<< "$list"
     fi
-    K20_URL=$(jq -r --argjson i "$idx" '[.streams[]? | select(.url)][$i].url' <<< "$json")
-    mapfile -t K20_HEADERS < <(jq -r --argjson i "$idx" \
-        '[.streams[]? | select(.url)][$i].behaviorHints.proxyHeaders.request // {} | to_entries[] | "\(.key): \(.value)"' <<< "$json")
-    # Addon data is untrusted: a value like "--exec=..." would become a yt-dlp/mpv option.
-    [[ "$K20_URL" == http://* || "$K20_URL" == https://* ]]
+    if [[ -z "$pick" && ( "$list" != *$'\n'* || -n "${NO_ASK:-}" ) ]]; then
+        pick="${list%%$'\n'*}"
+    elif [[ -z "$pick" ]]; then
+        pick=$(fzf "${FZF_OPTS[@]}" --delimiter=$'\t' --with-nth=1 --prompt="Bản phát > " <<< "$list") || return 1
+    fi
+    IFS=$'\t' read -ra f <<< "$pick"
+    STREAM_URL="${f[1]}"
+    STREAM_HEADERS=("${f[@]:2}")
+    # API data is untrusted: a value like "--exec=..." would become a yt-dlp/mpv option.
+    [[ "$STREAM_URL" == http://* || "$STREAM_URL" == https://* ]]
 }
 
-# kkphim_playlist <cdn-playlist-url> -- K20 strips KKPhim ads but also its
-# convertv clips: real scenes under a sponsor text overlay (~25s per episode).
-# Rebuild the playlist from the CDN instead: segments in the playlist's own
-# directory and convertv clips stay, anything else (standalone ads) is dropped.
-# Prints the local playlist path; 1 on any failure so the caller keeps K20's.
+# kkphim_playlist <cdn-playlist-url> -- rebuild a KKPhim playlist without its ads:
+# segments in the playlist's own directory and convertv clips (real scenes under
+# a sponsor text overlay, ~25s per episode) stay, anything else (standalone ads)
+# is dropped. Prints the local playlist path; 1 on any failure so the caller
+# plays the CDN playlist as it is.
 kkphim_playlist() {
     local raw="$1" media body dir host out variant
     [[ "$raw" == http://* || "$raw" == https://* ]] || return 1
@@ -442,6 +349,9 @@ kkphim_playlist() {
         body=$(curl -fsS --connect-timeout 10 --max-time 20 "$media" 2>/dev/null) || return 1
     fi
     grep -q '^#EXTM3U' <<< "$body" || return 1
+    # Dropping segments of an encrypted playlist would break decryption (IVs follow
+    # the sequence number): play it as the CDN serves it.
+    grep '^#EXT-X-KEY:' <<< "$body" | grep -qv 'METHOD=NONE' && return 1
 
     dir="${media%%\?*}"
     dir="${dir%/*}"
@@ -497,11 +407,11 @@ kkphim_playlist() {
     printf '%s' "$out"
 }
 
-# nguonc_proxy_start -- NguonC's CDN (and K20's proxy for it) answer 403 to
+# nguonc_proxy_start -- NguonC's CDN answers 403 to
 # HTTP/1.1, the only HTTP that ffmpeg (inside mpv) and yt-dlp speak, and ffmpeg
 # refuses its .png segment names. A local proxy fetches through curl (HTTP/2)
 # and serves .ts names. It only fetches URLs it wrote into a playlist itself, so
-# other local programs cannot use it as an open proxy. Points K20_URL at it;
+# other local programs cannot use it as an open proxy. Points STREAM_URL at it;
 # 1 without python3.
 NGUONC_PROXY_PID=""
 nguonc_proxy_start() {
@@ -550,8 +460,10 @@ class Handler(BaseHTTPRequestHandler):
             if line.strip() and not line.startswith("#"):
                 target = urllib.parse.urljoin(base, line.strip())
                 allowed.add(target)
-                kind = "p.m3u8" if urllib.parse.urlsplit(target).path.endswith(".m3u8") else "s.ts"
-                line = prefix + kind + "?u=" + urllib.parse.quote(target, safe="")
+                ext = ".m3u8" if urllib.parse.urlsplit(target).path.endswith(".m3u8") else ".ts"
+                # ffmpeg picks the format from the URL's end, query included:
+                # "...seg.png" would be read as an image, so the URL ends in ext.
+                line = prefix + ("p" if ext == ".m3u8" else "s") + ext + "?u=" + urllib.parse.quote(target, safe="") + "&f=" + ext
             out.append(line)
         return "\n".join(out) + "\n"
 
@@ -561,7 +473,7 @@ server.serve_forever()
 PROXY
     portfile=$(mktemp "$CACHE/proxy.XXXXXX") || return 1
     # Ignores SIGHUP like downloads do, so a download through it survives the terminal.
-    ( trap '' HUP; exec python3 -I "$script" "$K20_URL" "${K20_HEADERS[@]}" > "$portfile" 2>/dev/null ) &
+    ( trap '' HUP; exec python3 -I "$script" "$STREAM_URL" "${STREAM_HEADERS[@]}" > "$portfile" 2>/dev/null ) &
     NGUONC_PROXY_PID=$!
     for ((i = 0; i < 50; i++)); do
         port=$(head -1 "$portfile" 2>/dev/null)
@@ -573,8 +485,8 @@ PROXY
         nguonc_proxy_stop
         return 1
     fi
-    K20_URL="http://127.0.0.1:$port/p.m3u8?u=$(jq -rn --arg u "$K20_URL" '$u | @uri')"
-    K20_HEADERS=()
+    STREAM_URL="http://127.0.0.1:$port/p.m3u8?u=$(jq -rn --arg u "$STREAM_URL" '$u | @uri')"
+    STREAM_HEADERS=()
 }
 
 nguonc_proxy_stop() {
@@ -582,31 +494,30 @@ nguonc_proxy_stop() {
     NGUONC_PROXY_PID=""
 }
 
-# stream_url <url> -- resolve K20 stream endpoints; direct playlists saved by
-# older versions play as they are, their player pages cannot be played.
+# stream_url <episode id | playlist URL> -- set STREAM_URL/STREAM_HEADERS.
+# Playlist URLs come from history rows of versions before K20 and play as they
+# are; their player pages cannot be played.
 stream_url() {
-    K20_URL=""
-    K20_HEADERS=()
+    STREAM_URL=""
+    STREAM_HEADERS=()
     case "$1" in
-        "$API_K20"/stream/*|"$API_K20_ANIME"/stream/*|http*/stream/*/kkphim:*)
-            resolve_k20_stream "$1" || return 1
-            if [[ "$1" == */kkphim:* ]]; then
-                local playlist
-                # If the rebuild fails, the CDN playlist plays as it is, ads included.
-                if playlist=$(kkphim_playlist "$K20_URL"); then
-                    K20_URL="$playlist"
-                    K20_HEADERS=()
-                fi
-            elif [[ "$1" == */nguonc:* ]] && ! nguonc_proxy_start; then
-                show_error "Phát NguonC cần python3 (để chạy proxy cục bộ)"
-                return 1
+        kkphim:*)
+            resolve_stream "$1" || return 1
+            local playlist
+            # If the rebuild fails, the CDN playlist plays as it is, ads included.
+            if playlist=$(kkphim_playlist "$STREAM_URL"); then
+                STREAM_URL="$playlist"
+                STREAM_HEADERS=()
             fi
             ;;
-        http*.m3u8*)        K20_URL="$1" ;;
-        *)                  return 1 ;;
+        nguonc:*)
+            resolve_stream "$1" || return 1
+            nguonc_proxy_start || { show_error "Phát NguonC cần python3 (để chạy proxy cục bộ)"; return 1; }
+            ;;
+        http*.m3u8*) STREAM_URL="$1" ;;
+        *) return 1 ;;
     esac
 }
-
 # rewrite_rows <file> <column> <key> [row] -- drop rows whose column equals key,
 # append row, and replace the file. The temp file sits next to the target so
 # mv stays an atomic rename even when ~/.cache is another filesystem.
@@ -621,7 +532,7 @@ rewrite_rows() {
     mv "$tmp" "$1"
 }
 
-# record_history <slug> <title> <url> [ep] -- rows: timestamp|title|slug|url|ep.
+# record_history <id> <title> <episode id> [ep] -- rows: timestamp|title|id|episode id|ep.
 record_history() {
     local now
     printf -v now '%(%s)T' -1
@@ -632,12 +543,11 @@ record_progress() {
     rewrite_rows "$PROGRESS" 1 "$1" "$1|$2"
 }
 
-# add_favorite <title> <slug> <src> -- rows: timestamp|title|slug|year|poster|src
-# (year/poster kept empty for old readers).
+# add_favorite <title> <id> -- rows: timestamp|title|id.
 add_favorite() {
     local ts
     printf -v ts '%(%s)T' -1
-    rewrite_rows "$FAV" 3 "$2" "$ts|$(sanitize_field "$1")|$2|||$3"
+    rewrite_rows "$FAV" 3 "$2" "$ts|$(sanitize_field "$1")|$2"
 }
 
 remove_favorite() {
@@ -653,78 +563,94 @@ download_running() {
     (( now - mtime < 600 ))
 }
 
+# download_episode <url> <title> [<url> <title>]... -- download in the background,
+# one episode after another. The first link is resolved here (it may ask for a
+# version); later ones only when their turn comes, since NguonC links expire in
+# minutes.
 download_episode() {
-    local url="$1" title="$2" file safe_title log_file h
-    local -a hdr=()
-
+    local -a items=("$@")
     if ! command -v yt-dlp >/dev/null 2>&1; then
         show_error "Thiếu yt-dlp để tải phim"
         return 1
     fi
-    stream_url "$url" || { show_error "Không lấy được link tải"; return 1; }
-    for h in "${K20_HEADERS[@]}"; do
+    stream_url "$1" || { show_error "Không lấy được link tải"; return 1; }
+    mkdir -p "$CACHE/downloads"
+    (
+        # Closing the terminal must not kill the downloads; yt-dlp inherits this.
+        trap '' HUP
+        NO_ASK=1
+        local i ok
+        for ((i = 0; i < ${#items[@]}; i += 2)); do
+            ok=1
+            (( i == 0 )) || stream_url "${items[i]}" >/dev/null 2>&1 || ok=""
+            download_one "${items[i + 1]}" "$ok"
+        done
+    ) &
+    # The downloads own the NguonC proxy now; this shell must not stop it.
+    NGUONC_PROXY_PID=""
+
+    command -v notify-send >/dev/null 2>&1 && notify-send "Sudachi" "⬇ Đang tải: $2"
+    # Titles come from the API: print them with %s so "\033" or "\c" stay text.
+    printf "${C_G}  Đang tải: %s${C_R}\n" "$2"
+    (( ${#items[@]} > 2 )) && printf "${C_G}  và %d tập nữa, lần lượt từng tập${C_R}\n" $(( ${#items[@]} / 2 - 1 ))
+    printf "${C_C}  Lưu tại: %s${C_R}\n" "$DL"
+    sleep 1
+}
+
+# download_one <title> <resolved> -- run yt-dlp on STREAM_URL (set by stream_url) and
+# record it in tasks.log; an empty <resolved> records a failed link instead.
+download_one() {
+    local title="$1" file safe_title log_file h rc
+    local -a hdr=()
+    for h in "${STREAM_HEADERS[@]}"; do
         hdr+=(--add-header "$h")
     done
-    local src_url="$K20_URL"
-    if [[ "$K20_URL" == /* ]]; then
-        src_url="file://$K20_URL"
+    local src_url="$STREAM_URL"
+    if [[ "$STREAM_URL" == /* ]]; then
+        src_url="file://$STREAM_URL"
         hdr+=(--enable-file-urls)
     fi
 
     safe_title=$(printf '%s' "$title" | sed 's|[/\\:*?"<>|]| - |g' | tr -s ' ' | sed 's/^ *//;s/ *$//' | tr ' ' '_')
     file="${safe_title:-sudachi_$(date +%s)}.mp4"
-    mkdir -p "$CACHE/downloads"
     log_file="$CACHE/downloads/$(date +%s)_${file}.log"
-
-    (
-        # Closing the terminal must not kill the download; yt-dlp inherits this.
-        trap '' HUP
-        yt-dlp "$src_url" "${hdr[@]}" -N 8 -o "$DL/$file" > "$log_file" 2>&1
-        rc=$?
-        nguonc_proxy_stop
-        printf '%s\n' "$rc" > "$log_file.rc"
-        if command -v notify-send >/dev/null 2>&1; then
-            if [[ $rc -eq 0 ]]; then
-                notify-send "Sudachi" "✅ Tải xong: $title"
-            else
-                notify-send -u critical "Sudachi" "❌ Lỗi khi tải: $title"
-            fi
-        fi
-    ) &
-    # The download owns the NguonC proxy now; this shell must not stop it.
-    NGUONC_PROXY_PID=""
     printf '%s|%s|%s\n' "$(sanitize_field "$title")" "$file" "$log_file" >> "$CACHE/downloads/tasks.log"
 
-    command -v notify-send >/dev/null 2>&1 && notify-send "Sudachi" "⬇ Đang tải: $title"
-    # Titles come from the API: print them with %s so "\033" or "\c" stay text.
-    printf "${C_G}  Đang tải: %s${C_R}\n" "$title"
-    printf "${C_C}  Lưu tại: %s${C_R}\n" "$DL/$file"
-    sleep 1
+    if [[ -n "$2" ]]; then
+        yt-dlp "$src_url" "${hdr[@]}" -N 8 -o "$DL/$file" > "$log_file" 2>&1
+        rc=$?
+    else
+        echo "Không lấy được link tải" > "$log_file"
+        rc=1
+    fi
+    nguonc_proxy_stop
+    printf '%s\n' "$rc" > "$log_file.rc"
+    if command -v notify-send >/dev/null 2>&1; then
+        if [[ $rc -eq 0 ]]; then
+            notify-send "Sudachi" "✅ Tải xong: $title"
+        else
+            notify-send -u critical "Sudachi" "❌ Lỗi khi tải: $title"
+        fi
+    fi
 }
 
 view_downloads() {
     local task_file="$CACHE/downloads/tasks.log"
     [[ ! -s "$task_file" ]] && { show_error "Chưa có lượt tải nào"; return; }
 
-    local list="" f1 f2 f3 f4 row_title log status
-    while IFS='|' read -r f1 f2 f3 f4; do
-        [[ -z "$f1" ]] && continue
-        # Legacy rows are pid|title|file|log; current rows are title|file|log.
-        if [[ -n "$f4" ]]; then
-            row_title="$f2"; log="$f4"
-        else
-            row_title="$f1"; log="$f3"
-        fi
+    local list="" row_title log status
+    while IFS='|' read -r row_title _ log; do
+        [[ -z "$row_title" ]] && continue
         if [[ -f "$log.rc" ]]; then
             if [[ "$(<"$log.rc")" == "0" ]]; then
-                status=$'\033[1;32m[󰄲 Hoàn tất]\033[0m'
+                status=$'\033[32mxong    \033[0m'
             else
-                status=$'\033[1;31m[󰅚 Lỗi]\033[0m'
+                status=$'\033[31mlỗi     \033[0m'
             fi
         elif download_running "$log"; then
-            status=$'\033[1;33m[󰑈 Đang tải]\033[0m'
+            status=$'\033[33mđang tải\033[0m'
         else
-            status=$'\033[0;90m[󰅚 Đã dừng]\033[0m'
+            status=$'\033[2mđã dừng \033[0m'
         fi
         list="${status} ${row_title}|${log}"$'\n'"$list"
     done < "$task_file"
@@ -732,9 +658,8 @@ view_downloads() {
     [[ -z "$list" ]] && { show_error "Chưa có lượt tải nào"; return; }
 
     printf '%s' "$list" | fzf "${FZF_OPTS[@]}" \
-        --delimiter='|' --with-nth='{1}' --prompt="Tải phim > " \
-        --header="Di chuyển để xem log · Esc quay lại" \
-        --preview='tail -n 25 {2} 2>/dev/null || echo "Không có log"' --preview-window=down:55%:rounded:wrap >/dev/null
+        --delimiter='|' --with-nth='{1}' --prompt="Tải về > " \
+        --preview='tail -n 25 {2} 2>/dev/null || echo "Không có log"' --preview-window=down,55%,wrap,border-top >/dev/null
 }
 
 # vlc_plays_hls -- Arch/CachyOS split VLC into plugin packages; without the TS
@@ -780,8 +705,8 @@ play_video() {
 
     case "$PLAYER_DEFAULT" in
         vlc)
-            args=("$K20_URL" "--meta-title=$title" "--no-video-title-show" "--no-input-fast-seek" "--network-caching=3000")
-            for h in "${K20_HEADERS[@]}"; do
+            args=("$STREAM_URL" "--meta-title=$title" "--no-video-title-show" "--no-input-fast-seek" "--network-caching=3000")
+            for h in "${STREAM_HEADERS[@]}"; do
                 case "${h%%:*}" in
                     Referer)    args+=("--http-referrer=${h#*: }") ;;
                     User-Agent) args+=("--http-user-agent=${h#*: }") ;;
@@ -791,20 +716,20 @@ play_video() {
             vlc "${args[@]}" >/dev/null 2>&1
             ;;
         *)
-            # K20 keeps a few discontinuities where ads were cut; the RAM cache
+            # Playlists keep discontinuities where ads were cut; the RAM cache
             # serves backward seeks across them.
-            local media="$K20_URL"
+            local media="$STREAM_URL"
             # KKPhim rebuilt locally: mpv plays the EDL next to it (see kkphim_playlist).
-            [[ "$K20_URL" == /*.m3u8 && -s "${K20_URL%.m3u8}.edl" ]] && media="${K20_URL%.m3u8}.edl"
+            [[ "$STREAM_URL" == /*.m3u8 && -s "${STREAM_URL%.m3u8}.edl" ]] && media="${STREAM_URL%.m3u8}.edl"
             args=("$media" "--title=$title" "--force-window" "--save-position-on-quit"
                 "--cache=yes" "--demuxer-seekable-cache=yes" "--demuxer-max-bytes=150M" "--demuxer-max-back-bytes=100M")
-            for h in "${K20_HEADERS[@]}"; do
+            for h in "${STREAM_HEADERS[@]}"; do
                 # -append takes one header verbatim; User-Agent values contain commas.
                 args+=("--http-header-fields-append=$h")
             done
             # A local playlist with https segments needs the hls demuxer and more
             # protocols than ffmpeg allows for files by default (else it stalls).
-            if [[ "$K20_URL" == /* ]]; then
+            if [[ "$STREAM_URL" == /* ]]; then
                 args+=("--demuxer-lavf-format=hls" '--demuxer-lavf-o=protocol_whitelist="https,http,file,tcp,tls,crypto,data"')
             fi
             trap '' INT
@@ -815,8 +740,8 @@ play_video() {
     nguonc_proxy_stop
 }
 
-show_loading() { echo -e "${C_C} Đang tải...${C_R}"; }
-show_error() { echo -e "${C_Y}  $1${C_R}"; sleep 2; }
+show_loading() { printf '\033[2mĐang tải...\033[0m\n'; }
+show_error() { printf "${C_Y}%s${C_R}\n" "$1"; sleep 1; }
 
 
 create_preview_script() {
@@ -827,74 +752,31 @@ create_preview_script() {
     cat > "$script" << EOF
 #!/bin/bash
 UA="$UA"
+CACHE="$CACHE"
 API_KKPHIM="$API_KKPHIM"
-$(declare -f k20_get)
-IFS='|' read -r _ ten nam _ nguon slug anh src _ <<< "\$1"
-case "\$src" in
-    k20anime) api_base="$API_K20_ANIME" ;;
-    *)        api_base="$API_K20" ;;
-esac
+API_NGUONC="$API_NGUONC"
+$(declare -f hash_url fetch get meta kkphim_meta nguonc_meta)
+IFS='|' read -r _ ten nam nguon id anh _ <<< "\$1"
 
-time_dur=""
-cats=""
-quocgia=""
-poster=""
-clean_content=""
-detail_res=""
-desc_cache="$CACHE/desc"
-mkdir -p "\$desc_cache"
-# Slugs are "<type>/<id>"; keep the cache file name flat.
-cache_key="\${src}-\${slug//\//_}"
-
-if [[ -n "\$slug" ]]; then
-    detail_cache="\$desc_cache/\$cache_key.json"
-    if [[ -s "\$detail_cache" ]]; then
-        detail_res=\$(cat "\$detail_cache")
-    else
-        detail_res=\$(k20_get "\${api_base}/meta/\${slug}.json" --max-time 3 2>/dev/null)
-        # {"meta":null} is a transient miss; caching it would blank this preview for good.
-        jq -e '.meta' <<< "\$detail_res" >/dev/null 2>&1 && printf '%s' "\$detail_res" > "\$detail_cache"
-    fi
-    if jq -e '.meta' <<< "\$detail_res" >/dev/null 2>&1; then
-        { IFS= read -r time_dur; IFS= read -r cats; IFS= read -r quocgia; IFS= read -r poster; IFS= read -r clean_content; } < <(
-            jq -r '.meta | (.runtime // ""), ([.genres[]?] | join(", ")),
-                (.country // "" | if type == "array" then join(", ") else tostring end), (.poster // ""),
-                (.description // "" | gsub("<[^>]+>"; " ") | gsub("[[:space:]]+"; " ") | ltrimstr(" ") | rtrimstr(" "))' <<< "\$detail_res")
-        [[ -z "\$anh" ]] && anh="\$poster"
-    fi
-fi
-
-# K20 Anime has no synopsis and its poster CDN is often blocked by ISPs: take the
-# cover, genres and synopsis from Kitsu, matched by the first " / " part of the name.
-if [[ "\$src" == k20anime && -n "\$ten" ]]; then
-    kitsu_cache="\$desc_cache/\$cache_key.kitsu.json"
-    if [[ ! -s "\$kitsu_cache" ]]; then
-        q=\$(jq -rn --arg q "\${ten%% / *}" '\$q | @uri')
-        # A miss is stored as {} so it is not asked again on every hover; a network
-        # failure stores nothing.
-        k_res=\$(curl -fsS --max-time 3 "$KITSU_SEARCH/search=\$q.json" 2>/dev/null) \
-            && jq -c '.metas[0] // {}' <<< "\$k_res" > "\$kitsu_cache" 2>/dev/null || rm -f "\$kitsu_cache"
-    fi
-    if [[ -s "\$kitsu_cache" ]]; then
-        { IFS= read -r k_poster; IFS= read -r k_genres; IFS= read -r k_desc; } < <(
-            jq -r '(.poster // ""), ([.genres[]?] | join(", ")), (.description // "" | gsub("[[:space:]]+"; " "))' "\$kitsu_cache")
-        [[ "\$k_poster" == http* ]] && anh="\$k_poster"
-        [[ -n "\$k_genres" ]] && cats="\$k_genres"
-        [[ -n "\$k_desc" ]] && clean_content="\${clean_content:+\$clean_content — }\$k_desc"
-    fi
+time_dur="" cats="" quocgia="" clean_content=""
+if detail=\$(meta "\$id" --max-time 3 --retry 0 2>/dev/null); then
+    { IFS= read -r time_dur; IFS= read -r cats; IFS= read -r quocgia; IFS= read -r poster; IFS= read -r clean_content; } < <(
+        jq -r '(.runtime // ""), ([.genres[]?] | join(", ")), ([.country[]?] | join(", ")), (.poster // ""),
+            (.description // "" | gsub("<[^>]+>"; " ") | gsub("&quot;"; "\"") | gsub("&#0?39;"; "'"'"'")
+                | gsub("&lt;"; "<") | gsub("&gt;"; ">") | gsub("&nbsp;"; " ") | gsub("&amp;"; "&") | gsub("[[:space:]]+"; " ") | ltrimstr(" ") | rtrimstr(" "))' <<< "\$detail")
+    [[ -z "\$anh" ]] && anh="\$poster"
 fi
 
 cols="\${FZF_PREVIEW_COLUMNS:-80}"
-wrap_w=\$(( cols - 6 ))
+wrap_w=\$(( cols - 2 ))
 [[ \$wrap_w -lt 35 ]] && wrap_w=35
-div=\$(printf '─%.0s' \$(seq 1 "\$wrap_w"))
 
 poster_h=\$(( cols * 18 / 100 ))
 [[ \$poster_h -lt 12 ]] && poster_h=12
 [[ \$poster_h -gt 17 ]] && poster_h=17
 
 # API values are printed with %s so their backslashes stay text.
-printf '  \033[1;36m󰟴 %s\033[0m\n' "\$ten"
+printf '\033[1m%s\033[0m\n' "\$ten"
 
 # Only http(s) posters: anything else would reach curl as an option.
 if [[ "\$anh" == http* ]] && command -v chafa &>/dev/null; then
@@ -904,10 +786,10 @@ if [[ "\$anh" == http* ]] && command -v chafa &>/dev/null; then
         foot*|contour|mlterm*|yaft*) chafa_fmt="sixel" ;;
     esac
     [[ -n "\$KITTY_WINDOW_ID" || -n "\$GHOSTTY_RESOURCES_DIR" ]] && chafa_fmt="kitty"
-    echo ""
     [[ "\$chafa_fmt" == "kitty" ]] && printf '\033_Ga=d,d=A\033\\\\'
 
-    img_cache="\$desc_cache/\$cache_key.img"
+    mkdir -p "$CACHE/desc"
+    img_cache="$CACHE/desc/\$(hash_url "\$anh").img"
     if [[ ! -s "\$img_cache" ]]; then
         curl -fsS --max-time 4 "\$anh" -o "\$img_cache" 2>/dev/null
         [[ ! -s "\$img_cache" ]] && rm -f "\$img_cache"
@@ -931,46 +813,39 @@ if [[ "\$anh" == http* ]] && command -v chafa &>/dev/null; then
     fi
 fi
 
-echo -e "  \033[0;90m\${div}\033[0m"
-[[ -n "\$nam" && "\$nam" != "N/A" ]] && printf '  \033[0;33m󰃰 Năm:\033[0m %s\n' "\$nam"
-[[ -n "\$nguon" ]] && printf '  \033[0;35m󱖫 Nguồn:\033[0m %s\n' "\$nguon"
-[[ -n "\$quocgia" ]] && printf '  \033[0;36m󰇧 Quốc gia:\033[0m %s\n' "\$quocgia"
-[[ -n "\$time_dur" ]] && printf '  \033[0;32m󱎫 Thời lượng:\033[0m %s\n' "\$time_dur"
-[[ -n "\$cats" ]] && printf '  \033[0;34m󰘯 Thể loại:\033[0m %s\n' "\$cats"
-
-if [[ -n "\$clean_content" ]]; then
-    echo -e "  \033[0;90m\${div}\033[0m"
-    echo -e "  \033[1;33m󰧭 Nội dung tóm tắt:\033[0m"
-    printf '%s\n' "\$clean_content" | fold -s -w "\$wrap_w" | sed 's/^/   /'
-fi
+facts=""
+for f in "\$nam" "\$nguon" "\$quocgia" "\$time_dur"; do
+    [[ -n "\$f" ]] && facts="\${facts:+\$facts · }\$f"
+done
+echo
+[[ -n "\$facts" ]] && printf '%s\n' "\$facts"
+[[ -n "\$cats" ]] && printf '\033[2m%s\033[0m\n' "\$cats"
+[[ -n "\$clean_content" ]] && printf '\n%s\n' "\$clean_content" | fold -s -w "\$wrap_w"
 EOF
     chmod +x "$script"
     echo "$script"
 }
 
 
-# watch_episode <slug> <title> [src]
+# watch_episode <id> <name> -- the episode list, cursor on the episode after the
+# last one watched.
 watch_episode() {
-    local slug="$1" ten="$2" src="${3:-k20}" base res ds_tap
+    local id="$1" ten="$2" res ds_tap
     show_loading
 
-    base=$(k20_base "$src")
-    res=$(call_api "$base/meta/$slug.json") || { show_error "Không lấy được thông tin"; return; }
-    # Episode URL is the addon's stream endpoint; play_video resolves it.
-    ds_tap=$(jq -r --arg b "$base" --arg s "$slug" '
-        (.meta.videos // []) as $v
-        | if ($v | length) == 0 then "Full|\($b)/stream/\($s).json"
-          else $v[] | "\(.title // .name // .episode)|\($b)/stream/\($s | split("/")[0])/\(.id).json" end
-    ' <<< "$res" 2>/dev/null)
+    res=$(meta "$id") || { show_error "Không lấy được thông tin"; return; }
+    # A movie without an episode list plays the title id (the first version).
+    ds_tap=$(jq -r --arg id "$id" 'if (.videos | length) == 0 then "Full|\($id)"
+        else .videos[] | "\((.title // "") | gsub("[|\n]"; "-"))|\(.id)" end' <<< "$res")
     [[ -z "$ds_tap" ]] && { show_error "Không có tập phim"; return; }
 
-    local chon phim data tap url tieu_de last_ep pos total next continue_header
+    local chon phim data marked tap url tieu_de last_ep pos total next continue_header
+    local -a dl
     total=$(wc -l <<< "$ds_tap")
     while true; do
-        # The cursor starts on the episode after the last one watched.
         pos=1
         continue_header=""
-        last_ep=$(awk -F'|' -v s="$slug" '$1 == s {ep=$2} END {print ep}' "$PROGRESS")
+        last_ep=$(awk -F'|' -v s="$id" '$1 == s {ep=$2} END {print ep}' "$PROGRESS")
         if [[ -n "$last_ep" ]]; then
             pos=$(awk -F'|' -v e="$last_ep" '$1 == e {n = NR} END {print n + 0}' <<< "$ds_tap")
             if (( pos == 0 )); then
@@ -979,25 +854,27 @@ watch_episode() {
             else
                 if (( pos < total )); then
                     pos=$((pos + 1))
-                    next="▶ Tiếp"
+                    next="tiếp"
                 else
-                    next="✓ Đã xem"
+                    next="đã xem hết, tập cuối"
                 fi
                 tap=$(sed -n "${pos}p" <<< "$ds_tap")
                 tap="${tap%%|*}"
                 [[ "$tap" =~ ^[0-9]+$ ]] && tap="Tập $tap"
-                continue_header="  │  $next: $tap"
+                continue_header=" · $next: $tap"
             fi
         fi
         chon=$(fzf "${FZF_OPTS[@]}" \
-            --header="$ten$continue_header  │  Enter xem  │  Tab tải  │  Ctrl+F yêu thích" \
-            --prompt="Chọn tập > " \
+            --header="$ten$continue_header"$'\n'"Enter xem · Tab tải · ^Space đánh dấu nhiều tập · ^F yêu thích" \
+            --prompt="Tập > " --multi --bind "ctrl-space:toggle+down" \
             --delimiter='|' --with-nth='{1}' --bind "load:pos($pos)" \
             --expect=enter,tab,ctrl-f <<< "$ds_tap")
         [[ "$chon" == *$'\n'* ]] || break
 
         phim="${chon%%$'\n'*}"
-        data="${chon#*$'\n'}"
+        marked="${chon#*$'\n'}"
+        # Several lines when episodes were marked; only Tab uses more than the first.
+        data="${marked%%$'\n'*}"
         tap="${data%%|*}"
         url="${data#*|}"
         if [[ "$tap" =~ ^[0-9]+$ ]]; then
@@ -1009,14 +886,19 @@ watch_episode() {
         case "$phim" in
             enter)
                 play_video "$url" "$tieu_de" || continue
-                record_history "$slug" "$tieu_de" "$url" "$tap" || show_error "Không ghi được lịch sử"
-                record_progress "$slug" "$tap" || show_error "Không ghi được tiến độ"
+                record_history "$id" "$tieu_de" "$url" "$tap" || show_error "Không ghi được lịch sử"
+                record_progress "$id" "$tap" || show_error "Không ghi được tiến độ"
                 ;;
             tab)
-                download_episode "$url" "$tieu_de"
+                dl=()
+                while IFS='|' read -r tap url; do
+                    [[ "$tap" =~ ^[0-9]+$ ]] && tieu_de="${ten} - Tập ${tap}" || tieu_de="${ten} - ${tap}"
+                    dl+=("$url" "$tieu_de")
+                done <<< "$marked"
+                download_episode "${dl[@]}"
                 ;;
             ctrl-f)
-                add_favorite "$ten" "$slug" "$src" || show_error "Không lưu được yêu thích"
+                add_favorite "$ten" "$id" || show_error "Không lưu được yêu thích"
                 ;;
         esac
     done
@@ -1026,43 +908,36 @@ watch_episode() {
 # the source when search found it on several providers.
 open_choice() {
     local -a arr=()
-    local slug ten pick
+    local id ten pick
     [[ -n "$1" ]] || return
     IFS='|' read -ra arr <<< "$1"
-    slug="${arr[5]}"
+    id="${arr[4]}"
     ten="${arr[1]}"
-    if [[ "${arr[8]:-}" == *"^"* ]]; then
-        pick=$(tr '^' '\n' <<< "${arr[8]}" \
-            | awk -F'~' '{ p = $1; sub(/^[^\/]*\//, "", p); sub(/:.*/, "", p); printf "[%s] %s~%s~%s\n", p, $2, $2, $1 }' \
-            | fzf "${FZF_OPTS[@]}" --delimiter='~' --with-nth='{1}' \
-                --prompt="Nguồn > " --height=40% --header="Chọn nguồn · Esc quay lại") || return
-        IFS='~' read -r _ ten slug <<< "$pick"
+    # History rows from before K20 hold a playlist URL instead of an id.
+    if [[ "$id" == *://* ]]; then
+        play_video "$id" "$ten"
+        return
     fi
-    watch_episode "$slug" "$ten" "${arr[7]:-}"
+    if [[ "${arr[6]:-}" == *"^"* ]]; then
+        pick=$(tr '^' '\n' <<< "${arr[6]}" \
+            | awk -F'~' '{ p = $1; sub(/:.*/, "", p); printf "[%s] %s~%s~%s\n", p, $2, $2, $1 }' \
+            | fzf "${FZF_OPTS[@]}" --delimiter='~' --with-nth='{1}' --prompt="Nguồn > ") || return
+        IFS='~' read -r _ ten id <<< "$pick"
+    fi
+    watch_episode "$id" "$ten"
 }
-
-# show_paginated_list <prompt> <fetch-callback> [filters-callback] -- the fetch
-# callback prints one page for <page> [filter]; with a filters callback (it prints
-# the options) Ctrl+G picks a filter. Esc in the episode list comes back here.
-show_paginated_list() {
-    local prompt="$1" fetch_callback="$2" filters_callback="${3:-}" page=1 filter=""
-    local preview items output key chon options expect="right,left,enter" hint=""
-    if [[ -n "$filters_callback" ]]; then
-        expect+=",ctrl-g"
-        hint=" · Ctrl+G lọc"
-    fi
+# browse_catalog <prompt> <list function> <api path> -- a catalog page by page.
+# Esc in the episode list comes back here.
+browse_catalog() {
+    local prompt="$1" list_fn="$2" path="$3" page=1
+    local preview items output key chon
     preview=$(create_preview_script) || { show_error "Không tạo được preview"; return; }
 
     while true; do
-        items=$("$fetch_callback" "$page" "$filter")
+        items=$("$list_fn" "$path" "$page")
         if [[ -z "$items" ]]; then
             if [[ $page -gt 1 ]]; then
                 ((page--))
-                continue
-            fi
-            if [[ -n "$filter" ]]; then
-                show_error "Không có phim nào với bộ lọc này"
-                filter=""
                 continue
             fi
             show_error "Không có kết quả"
@@ -1072,9 +947,9 @@ show_paginated_list() {
         output=$(format_movie_items <<< "$items" | fzf "${FZF_OPTS[@]}" \
             --delimiter='|' --with-nth='{1}' \
             --preview="'$preview' {}" \
-            --header="Enter chọn · ←/→ trang $page$hint · Esc quay lại " \
-            --prompt="$prompt${filter:+ · $filter} > " \
-            --expect="$expect")
+            --header="trang $page · ←/→ đổi trang" \
+            --prompt="$prompt > " \
+            --expect="right,left,enter")
 
         key="${output%%$'\n'*}"
         chon=""
@@ -1082,17 +957,6 @@ show_paginated_list() {
         case "$key" in
             right) ((page++)) ;;
             left)  [[ $page -gt 1 ]] && ((page--)) ;;
-            ctrl-g)
-                options=$("$filters_callback")
-                if [[ -z "$options" ]]; then
-                    show_error "Danh mục này không có bộ lọc"
-                    continue
-                fi
-                options=$(printf '%s\n' "Tất cả" "$options" | fzf "${FZF_OPTS[@]}" \
-                    --prompt="Lọc > " --height=50% --header="Danh mục, thể loại, quốc gia, năm · Esc giữ nguyên") || continue
-                [[ "$options" == "Tất cả" ]] && filter="" || filter="$options"
-                page=1
-                ;;
             *)
                 [[ -n "$chon" ]] || break
                 # Back from the episode list: same page again.
@@ -1113,191 +977,145 @@ create_search_script() {
 #!/bin/bash
 UA="$UA"
 API_KKPHIM="$API_KKPHIM"
-$(declare -f k20_get)
-$(declare -f format_movie_items)
-$(declare -f parse_k20_items)
-$(declare -f group_results)
+API_NGUONC="$API_NGUONC"
+CACHE="$CACHE"
+$(declare -f hash_url fetch get kkphim_list nguonc_list group_results format_movie_items)
 
-[[ \${#1} -lt 2 ]] && exit 0
+# Under two letters: the history, one row per title, newest first. Rows from
+# before K20 have no id (column 3 has no ":"); their playlist URL stands in.
+if [[ \${#1} -lt 2 ]]; then
+    [[ -s "$HIST" ]] || exit 0
+    printf -v now '%(%s)T' -1
+    sort -t'|' -k1,1rn "$HIST" | awk -F'|' -v now="\$now" '!seen[\$3]++ {
+        name = \$2; last = 0; off = 0
+        # Titles are "<name> - <episode>": cut at the last " - ".
+        while ((i = index(substr(name, off + 1), " - ")) > 0) { last = off + i; off += i + 2 }
+        id = (\$3 ~ /:/) ? \$3 : \$4
+        prov = (\$3 ~ /:/) ? substr(\$3, 1, index(\$3, ":") - 1) : ""
+        if (last && prov != "") name = substr(name, 1, last - 1)
+        ep = \$5; if (ep ~ /^[0-9]+\$/) ep = "Tập " ep
+        ep = (prov != "") ? ep " · " : ""
+        d = now - \$1
+        if (d < 3600) ago = int(d / 60) " phút trước"
+        else if (d < 86400) ago = int(d / 3600) " giờ trước"
+        else ago = int(d / 86400) " ngày trước"
+        printf "%s\033[2m  %s%s\033[0m|%s||%s|%s||\n", name, ep, ago, name, prov, id
+    }'
+    exit 0
+fi
 q=\$(jq -rn --arg q "\$1" '\$q|@uri' 2>/dev/null) || exit 0
 tmp=\$(mktemp -d) || exit 0
 # fzf kills this script on every keystroke; stop the fetches with it.
 trap 'kill \$(jobs -p) 2>/dev/null; rm -rf "\$tmp"' EXIT
 trap 'exit 1' TERM INT
 
-# K20 Anime ignores the query (and has no streams for kitsu ids), so only the
-# main addon is queried; anime come from the local index (k20anime_index). Movie and series catalogs overlap and may type the same
-# id differently; the first row per id wins (series first, whose meta always lists
-# the episodes), then one title on several providers becomes one row.
-cats="series/phimapi-search series/vsmov-series movie/vsmov-movie series/nguonc-series movie/nguonc-movie"
-i=0
-for cat in \$cats; do
-    k20_get "$API_K20/catalog/\$cat/search=\$q.json" --max-time 6 > "\$tmp/\$i" 2>/dev/null &
-    i=\$((i + 1))
-done
+# Both sources in parallel; one title on both becomes one row.
+kkphim_list "v1/api/tim-kiem?keyword=\$q" 1 --max-time 6 --retry 0 > "\$tmp/k" 2>/dev/null &
+nguonc_list "films/search?keyword=\$q" 1 --max-time 6 --retry 0 > "\$tmp/n" 2>/dev/null &
 wait
-{
-    for ((j = 0; j < i; j++)); do
-        [[ -s "\$tmp/\$j" ]] && parse_k20_items "\$(<"\$tmp/\$j")"
-    done | awk -F'|' '{ id = \$5; sub(/^[^\/]*\//, "", id) } !seen[id]++'
-    # Anime index rows whose name holds every query word, case-insensitively.
-    read -ra words <<< "\${1,,}"
-    if (( \${#words[@]} )) && [[ -s "$ANIME_INDEX" ]]; then
-        while IFS= read -r line; do
-            name="\${line%%|*}"
-            name="\${name,,}"
-            for w in "\${words[@]}"; do
-                [[ "\$name" == *"\$w"* ]] || continue 2
-            done
-            printf '%s|k20anime\n' "\$line"
-        done < "$ANIME_INDEX"
-    fi
-} | group_results | format_movie_items
+cat "\$tmp/k" "\$tmp/n" | group_results | format_movie_items
 EOF
     chmod +x "$script"
     echo "$script"
 }
 
 
-search() {
-    local query="$1" search preview input output chon
+# home [query] -- the main screen: history until two letters are typed, then
+# search results; other screens hang off keys. Esc quits Sudachi.
+home() {
+    local query="${1:-}" search preview output rc key chon col
+    local -a arr
     search=$(create_search_script) || { show_error "Không tạo được script tìm kiếm"; return; }
     preview=$(create_preview_script) || { rm -f "$search"; show_error "Không tạo được preview"; return; }
-    # Built once an hour (a second or two); search keeps working without it.
-    is_cache_fresh "$ANIME_INDEX" 3600 || { show_loading; k20anime_index; }
 
     # --print-query puts the query on the first line, so coming back from the
-    # episode list reopens the same search instead of the main menu.
+    # episode list reopens the same search.
     while true; do
-        input=""
-        [[ -n "$query" ]] && input=$("$search" "$query" 2>/dev/null)
-        output=$(printf '%s\n' "$input" | fzf "${FZF_OPTS[@]}" \
-            --query="$query" --print-query \
-            --prompt="Tìm phim > " --header="Enter chọn · gõ để tìm kiếm · Esc quay lại " --phony \
+        output=$("$search" "$query" 2>/dev/null | fzf "${FZF_OPTS[@]}" \
+            --query="$query" --print-query --phony --prompt="> " \
+            --header="^L mới · ^A anime · ^B khám phá · ^S yêu thích"$'\n'"^D tải về · ^O cài đặt · ^X xóa khỏi lịch sử" \
             --delimiter='|' --with-nth='{1}' \
             --bind "change:reload:sleep 0.2; '$search' {q} || true" \
+            --expect=ctrl-l,ctrl-a,ctrl-b,ctrl-s,ctrl-d,ctrl-o,ctrl-x \
             --preview="'$preview' {}")
+        rc=$?
+        # 130 is Esc; 2 is an fzf error (no terminal), which would loop forever.
+        (( rc > 1 )) && break
         query="${output%%$'\n'*}"
+        output="${output#*$'\n'}"
+        key="${output%%$'\n'*}"
         chon=""
         [[ "$output" == *$'\n'* ]] && chon="${output#*$'\n'}"
-        [[ -n "$chon" ]] || break
-        open_choice "$chon"
+        case "$key" in
+            ctrl-l) new_releases ;;
+            ctrl-a) anime_mode ;;
+            ctrl-b) kham_pha ;;
+            ctrl-s) favorites ;;
+            ctrl-d) view_downloads ;;
+            ctrl-o) settings ;;
+            ctrl-x)
+                IFS='|' read -ra arr <<< "$chon"
+                # Rows from before K20 are found by their URL (column 4).
+                col=3
+                [[ "${arr[4]:-}" == *://* ]] && col=4
+                [[ -n "${arr[4]:-}" ]] && { rewrite_rows "$HIST" "$col" "${arr[4]}" || show_error "Không xóa được"; }
+                ;;
+            *) open_choice "$chon" ;;
+        esac
     done
     rm -f "$search" "$preview"
 }
+new_releases() { browse_catalog "Phim mới" kkphim_list danh-sach/phim-moi-cap-nhat-v3; }
+anime_mode() { browse_catalog "Anime" kkphim_list "v1/api/danh-sach/hoat-hinh?country=nhat-ban"; }
 
-new_releases() {
-    fetch_new() { k20_catalog k20 series/phimapi-phim-moi "$1"; }
-    show_paginated_list "Phim mới" fetch_new
-}
-
-anime_mode() {
-    fetch_anime() { k20_catalog k20anime series/animevietsub-latest "$1"; }
-    show_paginated_list "Anime" fetch_anime
-}
-
-# browse_catalog <name> <src> <type/id> -- one K20 catalog, filterable by the
-# genre options its manifest lists (category, genre, country, year).
-browse_catalog() {
-    local name="$1" src="$2" cat="$3"
-    fetch_catalog() { k20_catalog "$src" "$cat" "$1" "${2:-}"; }
-    catalog_filters() {
-        call_api "$(k20_base "$src")/manifest.json" | jq -r --arg id "${cat#*/}" \
-            '.catalogs[] | select(.id == $id) | .extra[]? | select(.name == "genre") | .options[]?'
-    }
-    show_paginated_list "$name" fetch_catalog catalog_filters
-}
-
-# kham_pha -- every way to browse in one place: the two "new" shortcuts, then
-# each K20 catalog. Esc in a list comes back here.
+# kham_pha -- every catalog of both sources. Esc in a list comes back here.
 kham_pha() {
-    local chon name src cat
+    local chon name fn path
     while true; do
-        chon=$( { printf '%s\n' "${I_NEW} Phim mới cập nhật|new|" "${I_ANIME} Anime mới cập nhật|anime|" \
-            "KKPhim · Phim bộ|k20|series/phimapi-phim-bo" "KKPhim · Phim lẻ|k20|series/phimapi-phim-le" \
-            "KKPhim · Hoạt hình|k20|series/phimapi-hoat-hinh" "KKPhim · TV shows|k20|series/phimapi-tv-shows"; k20_catalogs; } \
-            | fzf "${FZF_OPTS[@]}" --delimiter='|' --with-nth='{1}' --prompt="Khám phá > " --height=50% \
-                --header="Enter mở · Esc quay lại ") || return
-        IFS='|' read -r name src cat <<< "$chon"
-        case "$src" in
-            new)   new_releases ;;
-            anime) anime_mode ;;
-            *)     browse_catalog "$name" "$src" "$cat" ;;
-        esac
+        chon=$(printf '%s\n' "KKPhim · Phim bộ|kkphim_list|v1/api/danh-sach/phim-bo" \
+            "KKPhim · Phim lẻ|kkphim_list|v1/api/danh-sach/phim-le" \
+            "KKPhim · Hoạt hình|kkphim_list|v1/api/danh-sach/hoat-hinh" \
+            "KKPhim · TV shows|kkphim_list|v1/api/danh-sach/tv-shows" \
+            "NguonC · Phim mới|nguonc_list|films/phim-moi-cap-nhat" \
+            "NguonC · Phim bộ|nguonc_list|films/danh-sach/phim-bo" \
+            "NguonC · Phim lẻ|nguonc_list|films/danh-sach/phim-le" \
+            "NguonC · Hoạt hình|nguonc_list|films/the-loai/hoat-hinh" \
+            | fzf "${FZF_OPTS[@]}" --delimiter='|' --with-nth='{1}' --prompt="Khám phá > ") || return
+        IFS='|' read -r name fn path <<< "$chon"
+        browse_catalog "$name" "$fn" "$path"
     done
 }
-
-# continue_watching -- history newest first with episode and age. Enter opens
-# the episode list on the next episode; Ctrl+D forgets the title.
-continue_watching() {
-    local rows chon key data slug title url src now
-    while true; do
-        [[ -s "$HIST" ]] || { show_error "Chưa có lịch sử"; return; }
-        printf -v now '%(%s)T' -1
-        rows=$(sort -t'|' -k1,1rn "$HIST" | awk -F'|' -v now="$now" '{
-            d = now - $1
-            if (d < 3600) ago = int(d / 60) " phút trước"
-            else if (d < 86400) ago = int(d / 3600) " giờ trước"
-            else ago = int(d / 86400) " ngày trước"
-            printf "\033[1;37m%s\033[0m  \033[0;90m%s\033[0m|%s|%s|%s\n", $2, ago, $3, $2, $4
-        }')
-        chon=$(fzf "${FZF_OPTS[@]}" --delimiter='|' --with-nth='{1}' --prompt="Xem tiếp > " \
-            --header="Enter mở tập kế · Ctrl+D xóa · Esc quay lại " --expect=enter,ctrl-d <<< "$rows")
-        [[ "$chon" == *$'\n'* ]] || return
-        key="${chon%%$'\n'*}"
-        data="${chon#*$'\n'}"
-        IFS='|' read -r _ slug title url <<< "$data"
-        case "$key" in
-            ctrl-d) rewrite_rows "$HIST" 3 "$slug" || show_error "Không xóa được" ;;
-            enter)
-                if [[ "$slug" == */* ]]; then
-                    src=k20
-                    [[ "$url" == "$API_K20_ANIME"/* ]] && src=k20anime
-                    # Titles are "<name> - <episode>".
-                    watch_episode "$slug" "${title% - *}" "$src"
-                else
-                    # Rows from versions before K20 have no meta to list episodes from.
-                    play_video "$url" "$title"
-                fi
-                ;;
-        esac
-    done
-}
-
 favorites() {
-    local parsed_favs chon phim data ten slug src
-    # Loops so Esc in the episode list (or a Ctrl+D) comes back to this list.
+    local preview rows output key
+    local -a arr
+    preview=$(create_preview_script) || { show_error "Không tạo được preview"; return; }
+    # Loops so Esc in the episode list (or a ^X) comes back to this list.
     while true; do
-        # Drop the timestamp; rows become title|slug|year|poster|src.
-        parsed_favs=$(awk -F'|' 'NF >= 5' "$FAV" | sort -t'|' -k1,1rn | cut -d'|' -f2-)
-        [[ -z "$parsed_favs" ]] && { show_error "Chưa có yêu thích"; return; }
-
-        chon=$(fzf "${FZF_OPTS[@]}" --delimiter='|' --with-nth='{1}' \
-            --header="Enter xem · Ctrl+D xóa · Esc quay lại " \
-            --prompt="Yêu thích > " --expect=enter,ctrl-d <<< "$parsed_favs")
-        [[ "$chon" == *$'\n'* ]] || return
-
-        phim="${chon%%$'\n'*}"
-        data="${chon#*$'\n'}"
-        IFS='|' read -r ten slug _ _ src <<< "$data"
-        case "$phim" in
-            enter)  watch_episode "$slug" "$ten" "$src" ;;
-            ctrl-d) remove_favorite "$slug" || show_error "Không xóa được yêu thích" ;;
+        rows=$(sort -t'|' -k1,1rn "$FAV" | awk -F'|' '$3 != "" { p = $3; sub(/:.*/, "", p); print $2 "||" p "|" $3 "|" }')
+        [[ -n "$rows" ]] || { show_error "Chưa có yêu thích"; break; }
+        output=$(format_movie_items <<< "$rows" | fzf "${FZF_OPTS[@]}" --delimiter='|' --with-nth='{1}' \
+            --prompt="Yêu thích > " --header="^X xóa" --expect=enter,ctrl-x --preview="'$preview' {}")
+        [[ "$output" == *$'\n'* ]] || break
+        key="${output%%$'\n'*}"
+        IFS='|' read -ra arr <<< "${output#*$'\n'}"
+        case "$key" in
+            enter)  open_choice "${output#*$'\n'}" ;;
+            ctrl-x) remove_favorite "${arr[4]}" || show_error "Không xóa được yêu thích" ;;
         esac
     done
+    rm -f "$preview"
 }
 
 select_player() {
     local mpv_mark="" vlc_mark="" menu="" chon
-    [[ "$PLAYER_DEFAULT" == "mpv" ]] && mpv_mark=" \033[1;32m(đang dùng)\033[0m"
-    [[ "$PLAYER_DEFAULT" == "vlc" ]] && vlc_mark=" \033[1;32m(đang dùng)\033[0m"
-    command -v mpv &>/dev/null && menu+="  MPV${mpv_mark} (Khuyên dùng)|mpv\n"
-    command -v vlc &>/dev/null && menu+="  VLC${vlc_mark}|vlc"
+    [[ "$PLAYER_DEFAULT" == "mpv" ]] && mpv_mark=" (đang dùng)"
+    [[ "$PLAYER_DEFAULT" == "vlc" ]] && vlc_mark=" (đang dùng)"
+    command -v mpv &>/dev/null && menu+="mpv${mpv_mark}|mpv\n"
+    command -v vlc &>/dev/null && menu+="vlc${vlc_mark}|vlc"
     [[ -z "$menu" ]] && { show_error "Không có trình phát"; return; }
 
     chon=$(echo -e "$menu" | fzf "${FZF_OPTS[@]}" \
-        --delimiter='|' --with-nth='{1}' --prompt="Trình phát > " --height=40% \
-        --header="Trình phát · Esc quay lại ")
+        --delimiter='|' --with-nth='{1}' --prompt="Trình phát > ")
     [[ -z "$chon" ]] && return
 
     PLAYER_DEFAULT="${chon#*|}"
@@ -1311,6 +1129,7 @@ clear_cache() {
     [[ -d "$CACHE/desc" ]] && count=$((count + $(find "$CACHE/desc" -type f | wc -l)))
     rm -f "$CACHE"/*.json
     rm -rf "$CACHE/desc" "$CACHE/playlists"
+    rm -f "$CACHE/debug.log"
     # Older versions kept their cache (and ad-filter segments) under the config dir.
     rm -rf "$CONF/cache"
 
@@ -1327,86 +1146,37 @@ clear_cache() {
         done < "$task_file"
         mv "$tmp" "$task_file"
     fi
-    log_debug "Cache cleared manually: $count files removed"
-    echo -e "${C_G}  Đã xóa ${count} file cache.${C_R}"
+    echo -e "${C_G}Đã xóa ${count} file cache.${C_R}"
     sleep 1
 }
 
-# edit_k20_url <var> <default> -- type a new addon address (empty = default).
-edit_k20_url() {
-    local -n target="$1"
-    local value rc
-    # No items: Enter exits 1 with the query printed; Esc exits 130 and cancels.
-    value=$(printf '' | fzf "${FZF_OPTS[@]}" --print-query --query="$target" --height=40% \
-        --prompt="Địa chỉ > " --header="Gõ địa chỉ mới (vd. https://sc.k-20.xyz) · để trống = mặc định · Esc hủy")
-    rc=$?
-    (( rc == 130 )) && return
-    value="${value%%$'\n'*}"
-    [[ -z "$value" ]] && value="$2"
-    if ! k20_url_ok "$value"; then
-        show_error "Địa chỉ không hợp lệ: chỉ nhận https://tên-miền"
-        return
-    fi
-    target="${value%/}"
+select_version_pref() {
+    local chon
+    chon=$(printf '%s\n' "Hỏi mỗi lần" "Vietsub" "Lồng Tiếng" "Thuyết Minh" | fzf "${FZF_OPTS[@]}" \
+        --prompt="Bản phát ưu tiên > " --header="tập có nhiều bản thì mở thẳng bản này") || return
+    [[ "$chon" == "Hỏi mỗi lần" ]] && chon=""
+    VERSION_PREF="$chon"
     save_settings
-    # Cached JSON belongs to the old address.
-    rm -f "$CACHE"/*.json "$ANIME_INDEX"
 }
 
 settings() {
     local chon
-    local menu="${I_PLAYER} Trình phát|player
-${I_BROWSE} Địa chỉ K20: ${API_K20}|k20
-${I_ANIME} Địa chỉ K20 Anime: ${API_K20_ANIME}|k20anime
-${I_DIR} Mở thư mục tải về|folder
-${I_CACHE} Xóa cache|cache"
-
-    chon=$(echo -e "$menu" | fzf "${FZF_OPTS[@]}" \
-        --delimiter='|' --with-nth='{1}' --prompt="Cài đặt > " --height=45% \
-        --header="Cài đặt · Esc quay lại ")
+    chon=$(printf '%s\n' "Trình phát: $PLAYER_DEFAULT|player" \
+        "Bản phát ưu tiên: ${VERSION_PREF:-Hỏi mỗi lần}|version" \
+        "Mở thư mục tải về|folder" "Xóa cache|cache" \
+        | fzf "${FZF_OPTS[@]}" --delimiter='|' --with-nth='{1}' --prompt="Cài đặt > ")
     [[ -z "$chon" ]] && return
 
     case "${chon#*|}" in
         player)        select_player ;;
-        k20)           edit_k20_url API_K20 "$K20_DEFAULT" ;;
-        k20anime)      edit_k20_url API_K20_ANIME "$K20_ANIME_DEFAULT" ;;
+        version)       select_version_pref ;;
         folder)        xdg-open "$DL" >/dev/null 2>&1 & ;;
         cache)         clear_cache ;;
     esac
 }
 
-show_banner() {
-    printf '\033[H\033[2J'
-    local player_text="MPV"
-    [[ "$PLAYER_DEFAULT" == "vlc" ]] && player_text="VLC"
-
-    echo ""
-    echo -e "${C_G}             ⢀⣀⣀⣀⣀⣀⣀⣀⣀⣀${C_R}"
-    echo -e "${C_G} ⢀⣀⣠⣤⣴⣶⡶⢿⣿⣿⣿⠿⠿⠿⠿⠟⠛⢋⣁⣤⡴⠂⣠⡆${C_R}"
-    echo -e "${C_G} ⠈⠙⠻⢿⣿⣿⣿⣶⣤⣤⣤⣤⣤⣴⣶⣶⣿⣿⣿⡿⠋⣠⣾⣿${C_R}     ${C_Y}Sudachi Player${C_R}"
-    echo -e "${C_G} ⢀⣴⣤⣄⡉⠛⠻⠿⠿⣿⣿⣿⣿⡿⠿⠟⠋⣁⣤⣾⣿⣿⣿${C_R}      ${C_C}Git: KabosuNeko${C_R}"
-    echo -e "${C_G} ⣠⣾⣿⣿⣿⣿⣶⣶⣤⣤⣤⣤⣤⣤⣶⣾⣿⣿⣿⣿⣿⣿⣿⡇${C_R}     ${C_M}Nguồn: K20${C_R}"
-    echo -e "${C_G} ⣰⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇${C_R}    ${C_C}Player: ${player_text}${C_R}"
-    echo -e "${C_G} ⢰⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠁${C_R}"
-    echo -e "${C_G}  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠇⢸⡟⢸⡟${C_R}"
-    echo -e "${C_G} ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⢿⣷⡿⢿⡿⠁${C_R}"
-    echo -e "${C_G} ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡟⢁⣴⠟⢀⣾⠃${C_R}"
-    echo -e "${C_G} ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠛⣉⣿⠿⣿⣶⡟⠁${C_R}"
-    echo -e "${C_G} ⢿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠿⠛⣿⣏⣸⡿⢿⣯⣠⣴⠿⠋${C_R}"
-    echo -e "${C_G} ⢸⣿⣿⣿⣿⣿⣿⣿⣿⠿⠶⣾⣿⣉⣡⣤⣿⠿⠛⠁${C_R}"
-    echo -e "${C_G} ⢸⣿⣿⣿⣿⡿⠿⠿⠿⠶⠾⠛⠛⠛⠉⠁${C_R}"
-}
-
-main_menu() {
-    printf '%s\n' "${I_SEARCH} Tìm phim" "${I_HIST} Xem tiếp" "${I_BROWSE} Khám phá" \
-        "${I_FAV} Yêu thích" "${I_DOWN} Tải về" "${I_SETTINGS} Cài đặt" \
-        | fzf "${FZF_OPTS[@]}" --prompt="Menu > " --height=50% \
-            --border-label=" 🍙 Sudachi Menu " --border-label-pos=2 \
-            --header="Enter chọn · Esc thoát "
-}
-
 show_help() {
-    echo -e "${C_G}Sudachi — Trình xem phim & anime tiếng Việt trên Terminal${C_R}"
+    echo "Sudachi: xem phim, anime phụ đề Việt trong terminal"
     echo ""
     echo "Cách dùng: sudachi [tùy chọn]"
     echo ""
@@ -1418,6 +1188,8 @@ show_help() {
     echo "  -d, --downloads           Xem tiến độ và danh sách tải phim"
     echo "  -h, --help                Hiển thị trợ giúp này"
     echo ""
+    echo "Màn hình chính: gõ để tìm, Enter mở. ^L phim mới, ^A anime, ^B khám phá,"
+    echo "^S yêu thích, ^D tải về, ^O cài đặt, ^X xóa khỏi lịch sử, Esc thoát."
 }
 
 handle_cli_args() {
@@ -1430,7 +1202,7 @@ handle_cli_args() {
             ;;
         -s|--search)
             shift
-            search "$*"
+            home "$*"
             exit 0
             ;;
         -c|--continue)
@@ -1474,15 +1246,4 @@ check_dependencies
 check_player
 handle_cli_args "$@"
 
-while true; do
-    show_banner
-    case "$(main_menu)" in
-        "")             exit 0 ;;
-        *"Tìm phim"*)   search ;;
-        *"Xem tiếp"*)   continue_watching ;;
-        *"Khám phá"*)   kham_pha ;;
-        *"Yêu thích"*)  favorites ;;
-        *"Tải về"*)     view_downloads ;;
-        *"Cài đặt"*)    settings ;;
-    esac
-done
+home
