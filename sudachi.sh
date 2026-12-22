@@ -1177,6 +1177,32 @@ settings() {
     esac
 }
 
+# self_update <file> -- replace the installed script with the latest one on main.
+# The new copy is written next to it and moved over it only once it downloaded
+# whole and parses, so a failed update leaves the old one working.
+self_update() {
+    local self tmp
+    self=$(readlink -f "$1")
+    if [[ ! -f "$self" ]]; then
+        echo "Sudachi đang chạy thẳng từ mạng, luôn là bản mới nhất."
+        return 0
+    fi
+    tmp=$(mktemp "$self.XXXXXX" 2>/dev/null) || { echo "Không ghi được vào $(dirname "$self")."; return 1; }
+    if ! curl -fsSL -A "$UA" --connect-timeout 10 --max-time 60 -o "$tmp" \
+        "https://raw.githubusercontent.com/KabosuNeko/Sudachi/main/sudachi.sh" \
+        || [[ "$(head -1 "$tmp")" != '#!/bin/bash' ]] || ! bash -n "$tmp"; then
+        rm -f "$tmp"
+        echo "Không tải được bản mới, bản đang dùng vẫn giữ nguyên."
+        return 1
+    fi
+    if cmp -s "$tmp" "$self"; then
+        rm -f "$tmp"
+        echo "Đã là bản mới nhất."
+        return 0
+    fi
+    chmod --reference="$self" "$tmp" && mv "$tmp" "$self" && echo "Đã cập nhật $self."
+}
+
 show_help() {
     echo "Sudachi: xem phim, anime phụ đề Việt trong terminal"
     echo ""
@@ -1188,6 +1214,7 @@ show_help() {
     echo "  -l, --latest              Mở danh sách Phim Mới"
     echo "  -a, --anime               Mở danh mục Anime"
     echo "  -d, --downloads           Xem tiến độ và danh sách tải phim"
+    echo "  -u, --update              Cập nhật Sudachi lên bản mới nhất"
     echo "  -h, --help                Hiển thị trợ giúp này"
     echo ""
     echo "Màn hình chính: gõ để tìm, Enter mở. ^L phim mới, ^A anime, ^B khám phá,"
@@ -1240,9 +1267,10 @@ handle_cli_args() {
 
 
 load_settings
-# Help must work on a machine without fzf/curl/player.
+# Help and update must work on a machine without fzf or a player.
 case "${1:-}" in
-    -h|--help) show_help; exit 0 ;;
+    -h|--help)   show_help; exit 0 ;;
+    -u|--update) self_update "${BASH_SOURCE[0]}"; exit ;;
 esac
 check_dependencies
 check_player

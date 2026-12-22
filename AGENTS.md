@@ -16,6 +16,9 @@ CLI options:
 - `-l, --latest` — open new releases
 - `-a, --anime` — open anime mode (KKPhim Japanese animation)
 - `-d, --downloads` — view downloads progress
+- `-u, --update` — `self_update`: download main's `sudachi.sh` next to the running file and
+  move it over only when it downloaded whole, starts with `#!/bin/bash` and passes `bash -n`
+  (runs before `check_dependencies`, like `-h`; under `bash -c "$(curl …)"` there is no file)
 - `-h, --help` — show CLI help
 
 No build step. Validate: `bash -n sudachi.sh`, `shellcheck -S warning sudachi.sh tests/run_tests.sh`, `bash tests/run_tests.sh`.

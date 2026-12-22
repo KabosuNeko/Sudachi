@@ -568,6 +568,30 @@ exit 22')
     assert_eq "" "$(PATH="$bin:$PATH" "$s" "b")" "one-letter query ignored" || return 1
 }
 
+test_self_update() {
+    local self="$TEST_HOME/bin/sudachi" bin out
+    mkdir -p "$TEST_HOME/bin"
+    printf '#!/bin/bash\necho old\n' > "$self"
+    chmod 755 "$self"
+    ln -s "$self" "$TEST_HOME/link"
+    # The fake writes $NEW to the -o file.
+    bin=$(fake_bin curl 'while [[ $# -gt 0 ]]; do [[ $1 == -o ]] && { printf "%b" "$NEW" > "$2"; shift; }; shift; done; [[ -n $FAIL ]] && exit 22; exit 0')
+    out=$(PATH="$bin:$PATH" NEW='#!/bin/bash\necho new\n' self_update "$TEST_HOME/link")
+    assert_contains "$out" "Đã cập nhật" "updated" || return 1
+    assert_eq "new" "$("$TEST_HOME/link")" "new copy runs through the symlink" || return 1
+    [[ -L "$TEST_HOME/link" ]] || { echo "symlink replaced by a file" >&2; return 1; }
+    assert_eq 755 "$(stat -c %a "$self")" "mode kept" || return 1
+
+    assert_contains "$(PATH="$bin:$PATH" NEW='#!/bin/bash\necho new\n' self_update "$self")" "mới nhất" "same file: nothing to do" || return 1
+    for bad in 'FAIL=1' 'NEW=<html>portal</html>' 'NEW=#!/bin/bash\nif then\n'; do
+        PATH="$bin:$PATH" env "$bad" bash -c "$(declare -f self_update); UA=x; self_update '$self'" >/dev/null \
+            && { echo "bad download accepted: $bad" >&2; return 1; }
+        assert_eq "new" "$("$self")" "old copy kept after: $bad" || return 1
+    done
+    assert_eq "" "$(find "$TEST_HOME/bin" -name 'sudachi.*')" "no temp files left" || return 1
+    assert_contains "$(self_update "")" "chạy thẳng từ mạng" "nothing to replace under bash -c" || return 1
+}
+
 test_handle_cli_args() {
     local out
     out=$(handle_cli_args -h)
@@ -846,6 +870,7 @@ TESTS=(
     browse_catalog
     search_script
     handle_cli_args
+    self_update
     continue_plays_latest
     get_cache
     migrate_k20_rows
