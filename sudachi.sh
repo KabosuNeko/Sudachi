@@ -890,16 +890,29 @@ play_episode() {
     record_progress "$1" "$3" "$PLAY_PCT" || show_error "Không ghi được tiến độ"
 }
 
+# episode_rows <title id> -- "name|episode id" per line. A movie without an episode
+# list plays the title id: its first episode.
+episode_rows() {
+    local res
+    res=$(meta "$1") || return 1
+    jq -r --arg id "$1" 'if (.videos | length) == 0 then "Full|\($id)"
+        else .videos[] | "\((.title // "") | gsub("[|\n]"; "-"))|\(.id)" end' <<< "$res"
+}
+
+# next_episode <title id> <episode> -- the row after it; empty when it was left
+# unfinished, is the last one or is not listed.
+next_episode() {
+    awk -F'|' -v s="$1" -v e="$2" '$1 == s && $2 == e && $3 != "" {found = 1} END {exit !found}' "$PROGRESS" && return
+    episode_rows "$1" | awk -F'|' -v e="$2" 'hit {print; exit} $1 == e {hit = 1}'
+}
+
 # watch_episode <id> <name> -- the episode list, cursor on the episode left
 # unfinished, else on the one after the last watched.
 watch_episode() {
-    local id="$1" ten="$2" res ds_tap
+    local id="$1" ten="$2" ds_tap
     printf '\033[2mĐang tải...\033[0m\n'
 
-    res=$(meta "$id") || { show_error "Không lấy được thông tin"; return; }
-    # A movie without an episode list plays the title id: its first episode.
-    ds_tap=$(jq -r --arg id "$id" 'if (.videos | length) == 0 then "Full|\($id)"
-        else .videos[] | "\((.title // "") | gsub("[|\n]"; "-"))|\(.id)" end' <<< "$res")
+    ds_tap=$(episode_rows "$id") || { show_error "Không lấy được thông tin"; return; }
     [[ -z "$ds_tap" ]] && { show_error "Không có tập phim"; return; }
 
     local chon phim data marked tap url last_ep pct pos total next continue_header
@@ -1303,11 +1316,20 @@ handle_cli_args() {
             exit 0
             ;;
         -c|--continue)
-            local title url
-            IFS='|' read -r _ title _ url _ < <(sort -rn "$HIST" | head -1)
+            local title id url ep next
+            IFS='|' read -r _ title id url ep < <(sort -rn "$HIST" | head -1)
             if [[ -n "$url" ]]; then
-                printf "${C_G}▶ Tiếp tục xem: %s${C_R}\n" "$title"
-                play_video "$url" "$title"
+                # Rows from before K20 have no id: only their link can be played.
+                if [[ "$id" == *:* ]]; then
+                    title="${title% - *}"
+                    next=$(next_episode "$id" "$ep")
+                    [[ -n "$next" ]] && { ep="${next%%|*}"; url="${next#*|}"; }
+                    printf "${C_G}▶ Tiếp tục xem: %s${C_R}\n" "$(episode_title "$title" "$ep")"
+                    play_episode "$id" "$title" "$ep" "$url"
+                else
+                    printf "${C_G}▶ Tiếp tục xem: %s${C_R}\n" "$title"
+                    play_video "$url" "$title"
+                fi
                 exit 0
             fi
             echo -e "${C_Y}Chưa có lịch sử xem phim nào.${C_R}"

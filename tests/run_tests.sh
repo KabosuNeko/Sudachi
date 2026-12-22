@@ -1016,6 +1016,29 @@ test_unfinished_episode() {
     assert_contains "$(cat "$TEST_HOME/args")" "tiếp: Tập 3" "then the next one" || return 1
 }
 
+test_continue_next_episode() {
+    meta() { echo '{"videos":[{"id":"kkphim:x:1","title":"1"},{"id":"kkphim:x:2","title":"2"}]}'; }
+    play_video() { echo "$1|$2" >> "$TEST_HOME/played"; export PLAY_PCT; PLAY_PCT=$(cat "$TEST_HOME/pct" 2>/dev/null); }
+    record_history "kkphim:x" "X - Y - Tập 1" "kkphim:x:1" "1"
+    record_progress "kkphim:x" "1" "30"
+    echo 55 > "$TEST_HOME/pct"
+    ( handle_cli_args -c ) >/dev/null
+    assert_eq "kkphim:x:1|X - Y - Tập 1" "$(tail -1 "$TEST_HOME/played")" "unfinished: the same episode" || return 1
+    assert_eq "kkphim:x|1|55" "$(cat "$PROGRESS")" "progress recorded" || return 1
+
+    record_progress "kkphim:x" "1"
+    : > "$TEST_HOME/pct"
+    ( handle_cli_args -c ) >/dev/null
+    assert_eq "kkphim:x:2|X - Y - Tập 2" "$(tail -1 "$TEST_HOME/played")" "watched: the next one" || return 1
+    assert_contains "$(cat "$HIST")" "|X - Y - Tập 2|kkphim:x|kkphim:x:2|2" "history moves on" || return 1
+
+    ( handle_cli_args -c ) >/dev/null
+    assert_eq "kkphim:x:2|X - Y - Tập 2" "$(tail -1 "$TEST_HOME/played")" "last episode: plays again" || return 1
+    meta() { return 1; }
+    ( handle_cli_args -c ) >/dev/null
+    assert_eq 4 "$(wc -l < "$TEST_HOME/played")" "no answer about the title: the saved episode plays" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1060,6 +1083,7 @@ TESTS=(
     self_update
     check_update
     continue_plays_latest
+    continue_next_episode
     get_cache
     migrate_k20_rows
     record_history

@@ -177,7 +177,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/KabosuNeko/Sudachi/main/
 |---|---|
 | `sudachi` | Màn hình chính |
 | `sudachi -s "tên phim"` | Màn hình chính, tìm sẵn |
-| `sudachi -c` | Xem lại tập gần nhất |
+| `sudachi -c` | Xem tiếp tập đang dở, hoặc tập kế nếu đã xem hết |
 | `sudachi -l` / `-a` | Phim mới / anime mới |
 | `sudachi -d` | Tiến độ tải |
 | `sudachi -u` | Cập nhật lên bản mới nhất |

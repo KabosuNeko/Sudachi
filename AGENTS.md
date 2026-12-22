@@ -12,7 +12,8 @@ bash sudachi.sh [options]
 
 CLI options:
 - `-s, --search [KEYWORD]` — open the home screen with this query
-- `-c, --continue` — replay the latest history entry
+- `-c, --continue` — play the latest history entry again if it was left unfinished (or is the
+  last episode), else the one after it; recorded like a play from the list
 - `-l, --latest` — open new releases
 - `-a, --anime` — open anime mode (KKPhim Japanese animation)
 - `-d, --downloads` — view downloads progress
