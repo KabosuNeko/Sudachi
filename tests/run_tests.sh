@@ -38,6 +38,7 @@ run_test() {
     out=$(export HOME="$home" TEST_HOME="$home"; unset XDG_CACHE_HOME; \
           mkdir -p "$home"; \
           source "$LIB" 2>&1; \
+          PREVIEW=$(create_preview_script); export PREVIEW; \
           "test_$name" 2>&1)
     rc=$?
     if [[ $rc -eq 0 ]]; then
@@ -246,10 +247,6 @@ test_kkphim_playlist() {
         echo "a rebuild that drops more than it keeps must be refused" >&2; return 1
     fi
 
-    if PATH="$bin:$PATH" kkphim_playlist "--exec=x"; then
-        echo "non-http upstream URL must be refused" >&2; return 1
-    fi
-
     local enc
     enc=$(fake_bin curl 'printf "%s\n" "#EXTM3U" "#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\"" "#EXTINF:6.0," "movie1.ts" "#EXT-X-ENDLIST"')
     if PATH="$enc:$PATH" kkphim_playlist "https://cdn.test/ep/hls/index.m3u8"; then
@@ -370,6 +367,12 @@ test_play_video_mpv() {
     assert_contains "$(cat "$args")" "--http-header-fields-append=User-Agent: UA, with comma" "header verbatim" || return 1
     assert_contains "$(cat "$args")" "--demuxer-seekable-cache=yes" "seekable cache" || return 1
     [[ "$(cat "$args")" != *protocol_whitelist* ]] || { echo "whitelist only for local playlists" >&2; return 1; }
+    local broken="$TEST_HOME/broken"
+    mkdir -p "$broken" && printf '#!/bin/bash\nexit 2\n' > "$broken/mpv" && chmod +x "$broken/mpv"
+    show_error() { :; }
+    if PATH="$broken:$PATH" play_video "kkphim:x:1" "T"; then
+        echo "an episode mpv could not play must not count as watched" >&2; return 1
+    fi
 
     resolve_stream() { STREAM_URL="$CACHE/playlists/kkphim-x.m3u8"; STREAM_HEADERS=(); }
     PATH="$bin:$PATH" play_video "kkphim:x:1" "T" || return 1

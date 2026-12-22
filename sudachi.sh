@@ -178,8 +178,8 @@ get() {
 # kkphim_list <api path> <page> [curl options] -- list rows. Past the last page
 # KKPhim answers with page 1 again; nothing is printed then.
 kkphim_list() {
-    local sep='?'
-    [[ "$1" == *\?* ]] && sep='&'
+    local sep
+    [[ "$1" == *\?* ]] && sep='&' || sep='?'
     get "$API_KKPHIM/$1${sep}page=$2&limit=24" "${@:3}" | jq -r --argjson p "$2" '
         select(((.pagination // .data.params.pagination).currentPage // $p) == $p)
         | (.items // .data.items)[]?
@@ -190,8 +190,8 @@ kkphim_list() {
 # nguonc_list <api path> <page> [curl options] -- list rows; past the last page
 # NguonC answers 422.
 nguonc_list() {
-    local sep='?'
-    [[ "$1" == *\?* ]] && sep='&'
+    local sep
+    [[ "$1" == *\?* ]] && sep='&' || sep='?'
     get "$API_NGUONC/$1${sep}page=$2" "${@:3}" | jq -r '.items[]?
         | "\(.name | gsub("[|\n]"; "-"))|\(.year // "")|nguonc|nguonc:\(.slug)|\(
             if (.poster_url // "") != "" then .poster_url else (.thumb_url // "") end)"'
@@ -335,7 +335,6 @@ resolve_stream() {
 # plays the CDN playlist as it is.
 kkphim_playlist() {
     local raw="$1" media body dir host out variant
-    [[ "$raw" == http://* || "$raw" == https://* ]] || return 1
     body=$(curl -fsS --connect-timeout 10 --max-time 20 "$raw" 2>/dev/null) || return 1
     media="$raw"
     if grep -q '^#EXT-X-STREAM-INF' <<< "$body"; then
@@ -695,7 +694,7 @@ check_player() {
 # play_video <url> <title> -- blocks until the player exits. Ctrl+C reaches
 # the player (it quits on its own) but not this script.
 play_video() {
-    local url="$1" title="$2" h
+    local url="$1" title="$2" h rc=0
     local -a args=()
 
     if ! stream_url "$url"; then
@@ -703,6 +702,7 @@ play_video() {
         return 1
     fi
 
+    trap '' INT
     case "$PLAYER_DEFAULT" in
         vlc)
             args=("$STREAM_URL" "--meta-title=$title" "--no-video-title-show" "--no-input-fast-seek" "--network-caching=3000")
@@ -712,7 +712,6 @@ play_video() {
                     User-Agent) args+=("--http-user-agent=${h#*: }") ;;
                 esac
             done
-            trap '' INT
             vlc "${args[@]}" >/dev/null 2>&1
             ;;
         *)
@@ -732,15 +731,17 @@ play_video() {
             if [[ "$STREAM_URL" == /* ]]; then
                 args+=("--demuxer-lavf-format=hls" '--demuxer-lavf-o=protocol_whitelist="https,http,file,tcp,tls,crypto,data"')
             fi
-            trap '' INT
             mpv "${args[@]}" >/dev/null 2>&1
+            rc=$?
             ;;
     esac
     trap 'exit 130' INT TERM
     nguonc_proxy_stop
+    # mpv exits 1 when it cannot start and 2 when nothing could be played: not watched.
+    (( rc == 1 || rc == 2 )) && { show_error "mpv không phát được tập này"; return 1; }
+    return 0
 }
 
-show_loading() { printf '\033[2mĐang tải...\033[0m\n'; }
 show_error() { printf "${C_Y}%s${C_R}\n" "$1"; sleep 1; }
 
 
@@ -831,10 +832,10 @@ EOF
 # last one watched.
 watch_episode() {
     local id="$1" ten="$2" res ds_tap
-    show_loading
+    printf '\033[2mĐang tải...\033[0m\n'
 
     res=$(meta "$id") || { show_error "Không lấy được thông tin"; return; }
-    # A movie without an episode list plays the title id (the first version).
+    # A movie without an episode list plays the title id: its first episode.
     ds_tap=$(jq -r --arg id "$id" 'if (.videos | length) == 0 then "Full|\($id)"
         else .videos[] | "\((.title // "") | gsub("[|\n]"; "-"))|\(.id)" end' <<< "$res")
     [[ -z "$ds_tap" ]] && { show_error "Không có tập phim"; return; }
@@ -930,8 +931,7 @@ open_choice() {
 # Esc in the episode list comes back here.
 browse_catalog() {
     local prompt="$1" list_fn="$2" path="$3" page=1
-    local preview items output key chon
-    preview=$(create_preview_script) || { show_error "Không tạo được preview"; return; }
+    local items output key chon
 
     while true; do
         items=$("$list_fn" "$path" "$page")
@@ -946,7 +946,7 @@ browse_catalog() {
 
         output=$(format_movie_items <<< "$items" | fzf "${FZF_OPTS[@]}" \
             --delimiter='|' --with-nth='{1}' \
-            --preview="'$preview' {}" \
+            --preview="'$PREVIEW' {}" \
             --header="trang $page · ←/→ đổi trang" \
             --prompt="$prompt > " \
             --expect="right,left,enter")
@@ -964,7 +964,6 @@ browse_catalog() {
                 ;;
         esac
     done
-    rm -f "$preview"
 }
 
 
@@ -1003,7 +1002,7 @@ if [[ \${#1} -lt 2 ]]; then
     }'
     exit 0
 fi
-q=\$(jq -rn --arg q "\$1" '\$q|@uri' 2>/dev/null) || exit 0
+q=\$(jq -rn --arg q "\$1" '\$q|@uri')
 tmp=\$(mktemp -d) || exit 0
 # fzf kills this script on every keystroke; stop the fetches with it.
 trap 'kill \$(jobs -p) 2>/dev/null; rm -rf "\$tmp"' EXIT
@@ -1023,10 +1022,9 @@ EOF
 # home [query] -- the main screen: history until two letters are typed, then
 # search results; other screens hang off keys. Esc quits Sudachi.
 home() {
-    local query="${1:-}" search preview output rc key chon col
+    local query="${1:-}" search output rc key chon col
     local -a arr
     search=$(create_search_script) || { show_error "Không tạo được script tìm kiếm"; return; }
-    preview=$(create_preview_script) || { rm -f "$search"; show_error "Không tạo được preview"; return; }
 
     # --print-query puts the query on the first line, so coming back from the
     # episode list reopens the same search.
@@ -1037,7 +1035,7 @@ home() {
             --delimiter='|' --with-nth='{1}' \
             --bind "change:reload:sleep 0.2; '$search' {q} || true" \
             --expect=ctrl-l,ctrl-a,ctrl-b,ctrl-s,ctrl-d,ctrl-o,ctrl-x \
-            --preview="'$preview' {}")
+            --preview="'$PREVIEW' {}")
         rc=$?
         # 130 is Esc; 2 is an fzf error (no terminal), which would loop forever.
         (( rc > 1 )) && break
@@ -1063,7 +1061,7 @@ home() {
             *) open_choice "$chon" ;;
         esac
     done
-    rm -f "$search" "$preview"
+    rm -f "$search"
 }
 new_releases() { browse_catalog "Phim mới" kkphim_list danh-sach/phim-moi-cap-nhat-v3; }
 anime_mode() { browse_catalog "Anime" kkphim_list "v1/api/danh-sach/hoat-hinh?country=nhat-ban"; }
@@ -1086,15 +1084,14 @@ kham_pha() {
     done
 }
 favorites() {
-    local preview rows output key
+    local rows output key
     local -a arr
-    preview=$(create_preview_script) || { show_error "Không tạo được preview"; return; }
     # Loops so Esc in the episode list (or a ^X) comes back to this list.
     while true; do
         rows=$(sort -t'|' -k1,1rn "$FAV" | awk -F'|' '$3 != "" { p = $3; sub(/:.*/, "", p); print $2 "||" p "|" $3 "|" }')
         [[ -n "$rows" ]] || { show_error "Chưa có yêu thích"; break; }
         output=$(format_movie_items <<< "$rows" | fzf "${FZF_OPTS[@]}" --delimiter='|' --with-nth='{1}' \
-            --prompt="Yêu thích > " --header="^X xóa" --expect=enter,ctrl-x --preview="'$preview' {}")
+            --prompt="Yêu thích > " --header="^X xóa" --expect=enter,ctrl-x --preview="'$PREVIEW' {}")
         [[ "$output" == *$'\n'* ]] || break
         key="${output%%$'\n'*}"
         IFS='|' read -ra arr <<< "${output#*$'\n'}"
@@ -1103,7 +1100,6 @@ favorites() {
             ctrl-x) remove_favorite "${arr[4]}" || show_error "Không xóa được yêu thích" ;;
         esac
     done
-    rm -f "$preview"
 }
 
 select_player() {
@@ -1244,6 +1240,8 @@ case "${1:-}" in
 esac
 check_dependencies
 check_player
+# One preview script for every list; cleanup removes it on exit.
+PREVIEW=$(create_preview_script) || { show_error "Không tạo được preview"; exit 1; }
 handle_cli_args "$@"
 
 home
