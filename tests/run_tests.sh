@@ -1180,6 +1180,36 @@ test_download_queue_waiting() {
     assert_eq "finished finished" "$(download_state "$a") $(download_state "$c")" "the rest finished" || return 1
 }
 
+test_auto_next() {
+    local bin
+    meta() { echo '{"videos":[{"id":"kkphim:x:1","title":"1"},{"id":"kkphim:x:2","title":"2"},{"id":"kkphim:x:3","title":"3"}]}'; }
+    streams() { printf 'KKPhim · Vietsub\thttps://c/%s-v.m3u8\nKKPhim · Lồng Tiếng\thttps://c/%s-l.m3u8\n' "${1##*:}" "${1##*:}"; }
+    kkphim_playlist() { return 1; }
+    # The user picks the second version, once.
+    fzf() { echo ask >> "$TEST_HOME/asked"; tail -1; }
+    bin=$(fake_bin mpv 'echo "$1" >> "$HOME/played"
+if [[ "$1" == *"$(cat "$HOME/quit-at")"* ]]; then printf "POS 95\nExiting... (Quit)\n"; else echo "Exiting... (End of file)"; fi')
+    local PATH="$bin:$PATH"
+
+    echo none > "$HOME/quit-at"
+    play_episode "kkphim:x" "X" "1" "kkphim:x:1" >/dev/null || return 1
+    assert_eq 1 "$(wc -l < "$HOME/played")" "off by default" || return 1
+
+    AUTO_NEXT=1
+    save_settings; AUTO_NEXT=""; load_settings
+    assert_eq 1 "$AUTO_NEXT" "setting saved" || return 1
+    : > "$HOME/played"; : > "$TEST_HOME/asked"
+    play_episode "kkphim:x" "X" "1" "kkphim:x:1" >/dev/null || return 1
+    assert_eq $'https://c/1-l.m3u8\nhttps://c/2-l.m3u8\nhttps://c/3-l.m3u8' "$(cat "$HOME/played")" "to the last episode, same version" || return 1
+    assert_eq 1 "$(wc -l < "$TEST_HOME/asked")" "version asked once" || return 1
+    assert_eq "kkphim:x|3" "$(cat "$PROGRESS")" "each one recorded" || return 1
+    assert_eq "" "$VERSION_PREF" "the preference itself is unchanged" || return 1
+
+    echo /2- > "$HOME/quit-at"; : > "$HOME/played"
+    play_episode "kkphim:x" "X" "1" "kkphim:x:1" >/dev/null
+    assert_eq 2 "$(wc -l < "$HOME/played")" "quitting stops it, in the credits too" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1236,6 +1266,7 @@ TESTS=(
     home
     watch_episode_cursor
     unfinished_episode
+    auto_next
     rewrite_rows_keeps_dir_clean
     rewrite_rows_two_windows
     record_progress

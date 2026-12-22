@@ -155,7 +155,9 @@ dim secondary text and fzf's own highlights. fzf >= 0.66 gets `--gutter= ` (else
   NguonC catalogs, `browse_catalog`, ←/→ pages), ^S `favorites` (rows go through
   `format_movie_items`, so the preview works; ^X removes), ^D `view_downloads` (also `-d`),
   ^O `settings`, ^X removes a history row (`rewrite_rows`). Esc (130) or an fzf error (2, no terminal) quits.
-- Cài đặt: Trình phát, Bản phát ưu tiên (`select_version_pref`), Mở thư mục tải về, Xóa cache.
+- Cài đặt: Trình phát, Bản phát ưu tiên (`select_version_pref`), Tự phát tập kế (`AUTO_NEXT`, off by
+  default: `play_episode` goes on while mpv reaches the end of the file, keeping the version), Mở
+  thư mục tải về, Xóa cache.
 - Tải về: Enter plays a finished file, ^R downloads again (same version, so yt-dlp continues from
   its parts), ^X cancels a running download (SIGTERM, rc 143) and forgets any other (a waiting one is
   skipped); files stay.
@@ -168,7 +170,7 @@ dim secondary text and fzf's own highlights. fzf >= 0.66 gets `--gutter= ` (else
 
 `~/.config/sudachi/`:
 - `config` — `PLAYER_DEFAULT` (mpv/vlc), `VERSION_PREF` (Vietsub / Lồng Tiếng / Thuyết Minh,
-  written only when set). Keys from older versions (`K20_URL`, ...) are ignored.
+  written only when set), `AUTO_NEXT=1`. Keys from older versions (`K20_URL`, ...) are ignored.
 - `history.log` (`timestamp|title|id|episode id|ep`), `favorites.log` (`timestamp|title|id`;
   older rows carry two empty columns and `k20`, which nothing reads), `progress.log` (`id|ep`, plus `|percent` when left unfinished) — pipe-delimited; `sanitize_field` cleans display fields.
 

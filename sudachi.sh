@@ -13,6 +13,8 @@ CONFIG_FILE="$CONF/config"
 PLAYER_DEFAULT="mpv"
 # Version picked without asking when an episode has several: "" (ask), Vietsub, Lồng Tiếng, Thuyết Minh.
 VERSION_PREF=""
+# 1: mpv goes on to the next episode when one plays to its end.
+AUTO_NEXT=""
 
 # Titles are "kkphim:<slug>" or "nguonc:<slug>", episodes add ":<episode slug>".
 API_KKPHIM="https://phimapi.com"
@@ -64,6 +66,7 @@ load_settings() {
         case "$key" in
             PLAYER_DEFAULT) [[ "$value" == mpv || "$value" == vlc ]] && PLAYER_DEFAULT="$value" ;;
             VERSION_PREF)   [[ "$value" == Vietsub || "$value" == "Lồng Tiếng" || "$value" == "Thuyết Minh" ]] && VERSION_PREF="$value" ;;
+            AUTO_NEXT)      [[ "$value" == 1 ]] && AUTO_NEXT=1 ;;
         esac
     done < "$CONFIG_FILE"
 }
@@ -72,6 +75,7 @@ save_settings() {
     {
         printf 'PLAYER_DEFAULT=%s\n' "$PLAYER_DEFAULT"
         [[ -n "$VERSION_PREF" ]] && printf 'VERSION_PREF=%s\n' "$VERSION_PREF"
+        [[ -n "$AUTO_NEXT" ]] && printf 'AUTO_NEXT=1\n'
     } > "$CONFIG_FILE"
 }
 
@@ -850,10 +854,14 @@ check_player() {
 # read_play_result <mpv log> -- PLAY_PCT is how far in mpv was quit; empty when the
 # episode counts as watched: played to the end, quit in the last 10%
 # (credits), or not known (VLC, or a mpv.conf that turns the terminal off).
+# PLAY_EOF is 1 when it played to the end.
 PLAY_PCT=""
+PLAY_EOF=""
 read_play_result() {
     PLAY_PCT=""
-    if ! grep -q 'Exiting\.\.\. (End of file)' "$1" && grep -q 'Exiting\.\.\. (' "$1"; then
+    if grep -q 'Exiting\.\.\. (End of file)' "$1"; then
+        PLAY_EOF=1
+    elif grep -q 'Exiting\.\.\. (' "$1"; then
         PLAY_PCT=$(sed -n 's/^POS \([0-9]\{1,3\}\).*/\1/p' "$1" | tail -1)
         PLAY_PCT="${PLAY_PCT:-0}"
         (( PLAY_PCT < 90 )) || PLAY_PCT=""
@@ -872,6 +880,7 @@ play_video() {
     fi
 
     PLAY_PCT=""
+    PLAY_EOF=""
     trap '' INT
     case "$PLAYER_DEFAULT" in
         vlc)
@@ -1008,8 +1017,24 @@ episode_title() {
     if [[ "$2" =~ ^[0-9]+$ ]]; then printf '%s - Tập %s' "$1" "$2"; else printf '%s - %s' "$1" "$2"; fi
 }
 
-# play_episode <id> <name> <episode> <episode id> -- play it and record it.
+# play_episode <id> <name> <episode> <episode id> -- play it and record it; with
+# AUTO_NEXT the following ones too, until one is quit.
 play_episode() {
+    local next ep="$3" VERSION_PREF="$VERSION_PREF"
+    play_one "$@" || return 1
+    while [[ -n "$AUTO_NEXT" && -n "$PLAY_EOF" ]]; do
+        next=$(next_episode "$1" "$ep")
+        [[ -n "$next" ]] || break
+        ep="${next%%|*}"
+        # The version just watched, without asking again.
+        VERSION_PREF="${STREAM_LABEL:-$VERSION_PREF}"
+        printf "${C_G}▶ Tập kế: %s${C_R}\n" "$(episode_title "$2" "$ep")"
+        play_one "$1" "$2" "$ep" "${next#*|}" || break
+    done
+    return 0
+}
+
+play_one() {
     local title
     title=$(episode_title "$2" "$3")
     play_video "$4" "$title" || return 1
@@ -1393,6 +1418,7 @@ settings() {
     local chon
     chon=$(printf '%s\n' "Trình phát: $PLAYER_DEFAULT|player" \
         "Bản phát ưu tiên: ${VERSION_PREF:-Hỏi mỗi lần}|version" \
+        "Tự phát tập kế: $([[ -n "$AUTO_NEXT" ]] && echo Bật || echo Tắt)|next" \
         "Mở thư mục tải về|folder" "Xóa cache|cache" \
         | fzf "${FZF_OPTS[@]}" --delimiter='|' --with-nth='{1}' --prompt="Cài đặt > ")
     [[ -z "$chon" ]] && return
@@ -1400,6 +1426,11 @@ settings() {
     case "${chon#*|}" in
         player)        select_player ;;
         version)       select_version_pref ;;
+        next)
+            [[ -n "$AUTO_NEXT" ]] && AUTO_NEXT="" || AUTO_NEXT=1
+            save_settings
+            [[ -n "$AUTO_NEXT" && "$PLAYER_DEFAULT" == vlc ]] && show_error "Chỉ có tác dụng với mpv"
+            ;;
         folder)        xdg-open "$DL" >/dev/null 2>&1 & ;;
         cache)         clear_cache ;;
     esac
