@@ -159,16 +159,18 @@ fetch() {
 
 # get <url> [curl options] -- fetch, cached for an hour (startup deletes older
 # answers). The part file ends in .json so startup also cleans up a killed fetch.
+# Fails with curl's exit code (22: the API said no, others: no connection).
 get() {
-    local f part
+    local f part rc=0
     f="$CACHE/$(hash_url "$1").json"
     if [[ -z "$(find "$f" -mmin -60 2>/dev/null)" ]]; then
         part="${f%.json}-$BASHPID.json"
+        fetch "${@:2}" "$1" > "$part" 2>/dev/null || rc=$?
         # Error answers ({"status": false}, {"error": ...}) are not cached.
-        if ! fetch "${@:2}" "$1" > "$part" 2>/dev/null \
-            || ! jq -e 'type == "object" and .status != false and (has("error") | not)' "$part" >/dev/null 2>&1; then
+        (( rc )) || jq -e 'type == "object" and .status != false and (has("error") | not)' "$part" >/dev/null 2>&1 || rc=1
+        if (( rc )); then
             rm -f "$part"
-            return 1
+            return "$rc"
         fi
         mv "$part" "$f"
     fi
@@ -178,26 +180,28 @@ get() {
 # kkphim_list <api path> <page> [curl options] -- list rows. Past the last page
 # KKPhim answers with page 1 again; nothing is printed then.
 kkphim_list() {
-    local sep url
+    local sep url body
     [[ "$1" == *\?* ]] && sep='&' || sep='?'
     url="$API_KKPHIM/$1${sep}page=$2"
     # A limit in the path (search asks for 64, KKPhim's most) wins over the default.
     [[ "$1" == *limit=* ]] || url+="&limit=24"
-    get "$url" "${@:3}" | jq -r --argjson p "$2" '
+    body=$(get "$url" "${@:3}") || return
+    jq -r --argjson p "$2" '
         select(((.pagination // .data.params.pagination).currentPage // $p) == $p)
         | (.items // .data.items)[]?
         | "\(.name | gsub("[|\n]"; "-"))|\(.year // "")|kkphim|kkphim:\(.slug)|\(.poster_url // ""
-            | if . == "" or startswith("http") then . else "https://phimimg.com/" + . end)"'
+            | if . == "" or startswith("http") then . else "https://phimimg.com/" + . end)"' <<< "$body"
 }
 
 # nguonc_list <api path> <page> [curl options] -- list rows; past the last page
 # NguonC answers 422.
 nguonc_list() {
-    local sep
+    local sep body
     [[ "$1" == *\?* ]] && sep='&' || sep='?'
-    get "$API_NGUONC/$1${sep}page=$2" "${@:3}" | jq -r '.items[]?
+    body=$(get "$API_NGUONC/$1${sep}page=$2" "${@:3}") || return
+    jq -r '.items[]?
         | "\(.name | gsub("[|\n]"; "-"))|\(.year // "")|nguonc|nguonc:\(.slug)|\(
-            if (.poster_url // "") != "" then .poster_url else (.thumb_url // "") end)"'
+            if (.poster_url // "") != "" then .poster_url else (.thumb_url // "") end)"' <<< "$body"
 }
 
 # meta <id> [curl options] -- {name, description, runtime, poster, country,
@@ -1000,10 +1004,17 @@ open_choice() {
 # Esc in the episode list comes back here.
 browse_catalog() {
     local prompt="$1" list_fn="$2" path="$3" page=1
-    local items output key chon
+    local items output key chon rc source=KKPhim
+    [[ "$list_fn" == nguonc_list ]] && source=NguonC
 
     while true; do
         items=$("$list_fn" "$path" "$page")
+        rc=$?
+        # NguonC answers 422 (curl: 22) past the last page: that is not an error.
+        if (( rc != 0 && !(rc == 22 && page > 1) )); then
+            show_error "Không kết nối được $source"
+            (( page > 1 )) || break
+        fi
         if [[ -z "$items" ]]; then
             if [[ $page -gt 1 ]]; then
                 ((page--))
@@ -1046,6 +1057,7 @@ API_NGUONC="$API_NGUONC"
 CACHE="$CACHE"
 $(declare -f hash_url fetch get kkphim_list nguonc_list group_results format_movie_items)
 
+rm -f "$RUN/notice"
 # Under two letters: the history, one row per title, newest first. Rows from
 # before K20 have no id (column 3 has no ":"); their playlist URL stands in.
 if [[ \${#1} -lt 2 ]]; then
@@ -1076,10 +1088,17 @@ trap 'rm -rf "\$tmp"' EXIT
 
 # Both sources in parallel; one title on both becomes one row.
 kkphim_list "v1/api/tim-kiem?keyword=\$q&limit=64" 1 --max-time 6 --retry 0 > "\$tmp/k" 2>/dev/null &
+pid_k=\$!
 # NguonC answers 10 titles a page: ask for three.
 for p in 1 2 3; do
     nguonc_list "films/search?keyword=\$q" "\$p" --max-time 6 --retry 0 > "\$tmp/n\$p" 2>/dev/null &
+    [[ \$p == 1 ]] && pid_n=\$!
 done
+# home shows the notice under its keys: an empty list may also mean no network.
+down=""
+wait "\$pid_k" || down="KKPhim"
+wait "\$pid_n" || down="\${down:+\$down, }NguonC"
+[[ -n "\$down" ]] && printf '\nkhông kết nối được %s' "\$down" > "$RUN/notice"
 wait
 cat "\$tmp/k" "\$tmp/n1" "\$tmp/n2" "\$tmp/n3" | group_results | format_movie_items
 EOF
@@ -1101,11 +1120,13 @@ home() {
         header="^L mới · ^A anime · ^B khám phá · ^S yêu thích"$'\n'"^D tải về · ^O cài đặt · ^X xóa khỏi lịch sử"
         [[ "$(cat "$CACHE/update-check" 2>/dev/null)" == new ]] && header+=$'\n'"có bản mới: sudachi -u"
         [[ -n "$NOTICE" ]] && header+=$'\n'"$NOTICE"
+        printf '%s' "$header" > "$RUN/header"
         output=$("$search" "$query" 2>/dev/null | fzf "${FZF_OPTS[@]}" \
             --query="$query" --print-query --phony --prompt="> " \
             --header="$header" \
             --delimiter='|' --with-nth='{1}' \
             --bind "change:reload:sleep 0.2; '$search' {q} || true" \
+            --bind "load:transform-header:cat '$RUN/header' '$RUN/notice' 2>/dev/null" \
             --expect=ctrl-l,ctrl-a,ctrl-b,ctrl-s,ctrl-d,ctrl-o,ctrl-x \
             --preview="'$PREVIEW' {}")
         rc=$?

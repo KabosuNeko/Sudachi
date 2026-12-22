@@ -1039,6 +1039,26 @@ test_continue_next_episode() {
     assert_eq 4 "$(wc -l < "$TEST_HOME/played")" "no answer about the title: the saved episode plays" || return 1
 }
 
+test_source_down() {
+    local bin s
+    # NguonC refuses the connection, KKPhim finds nothing.
+    bin=$(fake_bin curl '[[ ${@: -1} == https://phimapi.com/* ]] && { echo "{\"data\":{\"items\":[]}}"; exit; }
+[[ -e "$HOME/http-error" ]] && exit 22; exit 7')
+    s=$(create_search_script) || return 1
+    assert_eq "" "$(PATH="$bin:$PATH" "$s" "naruto")" "no message among the rows" || return 1
+    assert_eq $'\nkhông kết nối được NguonC' "$(cat "$RUN/notice")" "the source that failed is named, not the empty one" || return 1
+    "$s" "" >/dev/null
+    [[ ! -e "$RUN/notice" ]] || { echo "notice left over the history" >&2; return 1; }
+
+    fzf() { printf '%s\n' "$@" > "$TEST_HOME/args"; return 130; }
+    home
+    assert_contains "$(cat "$TEST_HOME/args")" "transform-header:cat '$RUN/header' '$RUN/notice'" "home shows it" || return 1
+
+    show_error() { echo "ERR $1"; }
+    assert_eq "ERR Không kết nối được NguonC" "$(PATH="$bin:$PATH" browse_catalog P nguonc_list films/x)" "catalog without network" || return 1
+    assert_eq "ERR Không có kết quả" "$(PATH="$bin:$PATH" browse_catalog P kkphim_list x)" "empty catalog" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1079,6 +1099,7 @@ TESTS=(
     watch_episode_records_after_play
     browse_catalog
     search_script
+    source_down
     handle_cli_args
     self_update
     check_update

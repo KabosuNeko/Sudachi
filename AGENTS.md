@@ -106,7 +106,7 @@ id>.m3u8` (with the KKPhim options for local playlists). play_video stops it aft
 download owns it (the parent clears `NGUONC_PROXY_PID`) and stops it after yt-dlp; it ignores
 SIGHUP like downloads. Without python3 NguonC shows an error.
 Every API request goes through `fetch` (`--retry 2`: timeouts and 5xx only; preview and search pass `--retry 0`); lists and meta go
-through `get`, which caches them for an hour.
+through `get` (fails with curl's exit code, which the list functions pass on), which caches them for an hour.
 All sources are third-party and can disappear.
 
 Data flow:
@@ -146,7 +146,8 @@ dim secondary text and fzf's own highlights. fzf >= 0.66 gets `--gutter= ` (else
 - Home (`home`, also `-s`): one `--phony` list fed by the search script. Under two letters it
   prints the history (one row per title, newest first, "Tập N · N phút/giờ/ngày trước"; pre-K20
   rows have no id, their playlist URL stands in and plays directly), from two letters
-  on the search results. Enter opens (`open_choice`); `--expect` keys open the rest:
+  on the search results. The script writes failures ("không kết nối được NguonC") to
+  `$RUN/notice`, which the `load` event appends to the header. Enter opens (`open_choice`); `--expect` keys open the rest:
   ^L `new_releases` (also `-l`), ^A `anime_mode` (also `-a`), ^B `kham_pha` (the KKPhim and
   NguonC catalogs, `browse_catalog`, ←/→ pages), ^S `favorites` (rows go through
   `format_movie_items`, so the preview works; ^X removes), ^D `view_downloads` (also `-d`),
