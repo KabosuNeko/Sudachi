@@ -925,6 +925,21 @@ test_preview_tmux() {
     done
 }
 
+test_kkphim_streams_cached() {
+    local bin
+    bin=$(fake_bin curl 'url=${@: -1}; echo "$url" >> "$HOME/urls"
+[[ "$url" == https://phimapi.com/phim/ps ]] && { echo "{\"status\":true,\"movie\":{\"name\":\"PS\"},\"episodes\":[{\"server_name\":\"Vietsub\",\"server_data\":[{\"name\":\"1\",\"slug\":\"tap-1\",\"link_m3u8\":\"https://c/v1.m3u8\"}]}]}"; exit; }
+exit 7')
+    local PATH="$bin:$PATH"
+    meta "kkphim:ps" >/dev/null || return 1
+    assert_eq $'KKPhim · Vietsub\thttps://c/v1.m3u8' "$(streams "kkphim:ps:tap-1")" "stream from the cached answer" || return 1
+    assert_eq 1 "$(grep -c phimapi "$HOME/urls")" "title asked for once" || return 1
+
+    stream_url "kkphim:ps:tap-1" || return 1
+    streams "kkphim:ps:tap-1" >/dev/null
+    assert_eq 2 "$(grep -c phimapi "$HOME/urls")" "asked again after its playlist failed" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -945,6 +960,7 @@ TESTS=(
     stream_url_kkphim
     meta_streams_kkphim
     meta_streams_nguonc
+    kkphim_streams_cached
     nguonc_proxy
     stream_url_nguonc
     play_video_mpv

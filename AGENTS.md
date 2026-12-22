@@ -52,7 +52,8 @@ KKPhim (`https://phimapi.com`, `API_KKPHIM`) and NguonC (`https://phim.nguonc.co
 `API_NGUONC`) are asked directly. Titles are `kkphim:<slug>` / `nguonc:<slug>`, episodes add
 `:<episode slug>`. Per source: `<src>_list <api path> <page>` (list rows), `<src>_meta <slug>`
 (`{name, description, runtime, poster, country, genres, videos: [{id, title}]}`) and
-`<src>_streams <slug> [ep]` (one line per version: `label<TAB>playlist[<TAB>header]...`);
+`<src>_streams <slug> [ep]` (one line per version: `label<TAB>playlist[<TAB>header]...`;
+KKPhim's reads the answer `meta` cached, and a failed rebuild drops it so the next try asks again);
 `meta <id>` and `streams <id>` dispatch on the prefix. A title id without an episode plays the
 first episode. Anime is `v1/api/danh-sach/hoat-hinh?country=nhat-ban`. Paging: past the last
 page KKPhim answers page 1 again (`kkphim_list` checks `currentPage`), NguonC answers 422.

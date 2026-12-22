@@ -228,14 +228,15 @@ nguonc_meta() {
 }
 
 # streams <episode id> -- one line per version: label<TAB>playlist[<TAB>header]...
-# Never cached: NguonC playlists expire within minutes.
+# KKPhim links are permanent and come from the answer meta cached; NguonC's
+# expire within minutes and are always asked for.
 streams() {
     [[ "$1" =~ ^(kkphim|nguonc):([A-Za-z0-9_.-]+)(:([A-Za-z0-9_.-]+))?$ ]] || return 1
     "${BASH_REMATCH[1]}_streams" "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]}"
 }
 
 kkphim_streams() {
-    fetch "$API_KKPHIM/phim/$1" | jq -r --arg ep "$2" '.episodes[]? | .server_name as $s
+    get "$API_KKPHIM/phim/$1" | jq -r --arg ep "$2" '.episodes[]? | .server_name as $s
         | first(.server_data[]? | select(($ep == "" or .slug == $ep) and (.link_m3u8 // "") != ""))
         | "KKPhim · \($s)\t\(.link_m3u8)"'
 }
@@ -505,11 +506,14 @@ stream_url() {
     case "$1" in
         kkphim:*)
             resolve_stream "$1" || return 1
-            local playlist
+            local playlist slug="${1#kkphim:}"
             # If the rebuild fails, the CDN playlist plays as it is, ads included.
             if playlist=$(kkphim_playlist "$STREAM_URL"); then
                 STREAM_URL="$playlist"
                 STREAM_HEADERS=()
+            else
+                # Maybe the link moved since it was cached: the next try asks again.
+                rm -f "$CACHE/$(hash_url "$API_KKPHIM/phim/${slug%%:*}").json"
             fi
             ;;
         nguonc:*)
