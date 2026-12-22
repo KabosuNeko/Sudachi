@@ -785,6 +785,8 @@ case "\$TERM" in
     foot*|contour|mlterm*|yaft*) chafa_fmt="sixel" ;;
 esac
 [[ -n "\$KITTY_WINDOW_ID" || -n "\$GHOSTTY_RESOURCES_DIR" ]] && chafa_fmt="kitty"
+# tmux and screen inherit those variables but swallow the images.
+[[ -n "\$TMUX\$STY" ]] && chafa_fmt="symbols"
 # kitty images outlive the text fzf clears: drop the last poster first, even for a row without one.
 [[ "\$chafa_fmt" == "kitty" ]] && printf '\033_Ga=d,d=A\033\\\\'
 

@@ -144,7 +144,7 @@ dim secondary text and fzf's own highlights. fzf >= 0.66 gets `--gutter= ` (else
   `format_movie_items`, so the preview works; ^X removes), ^D `view_downloads` (also `-d`),
   ^O `settings`, ^X removes a history row (`rewrite_rows`). Esc (130) or an fzf error (2, no terminal) quits.
 - Cài đặt: Trình phát, Bản phát ưu tiên (`select_version_pref`), Mở thư mục tải về, Xóa cache.
-- Preview: title, poster (chafa), one line "year · providers · country · runtime", genres dim,
+- Preview: title, poster (chafa; text blocks inside tmux/screen, which swallow images), one line "year · providers · country · runtime", genres dim,
   then the synopsis with HTML tags and common entities removed.
 - No list shows row numbers; hidden columns carry what a choice needs (e.g. the stream
   playlist and headers after the label in `resolve_stream`).

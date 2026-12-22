@@ -912,6 +912,19 @@ if [[ -e "$HOME/whole" ]]; then printf WHOLE > "$out"; else printf PA > "$out"; 
     assert_eq "WHOLE" "$(cat "$CACHE"/desc/*.img)" "a whole one is" || return 1
 }
 
+test_preview_tmux() {
+    local bin row="x|A|2024|kkphim|kkphim:a|https://img.test/a.jpg|" v
+    bin=$(fake_bin chafa 'echo "FMT $2"')
+    ln -s "$(fake_bin curl 'exit 22')/curl" "$bin/curl"
+    mkdir -p "$CACHE/desc"; echo img > "$CACHE/desc/$(hash_url "https://img.test/a.jpg").img"
+    printf '#!/bin/bash\necho png\n' > "$bin/magick"; chmod +x "$bin/magick"
+    unset TMUX STY GHOSTTY_RESOURCES_DIR
+    assert_contains "$(PATH="$bin:$PATH" TERM=xterm-kitty KITTY_WINDOW_ID=1 "$PREVIEW" "$row")" "FMT kitty" "kitty graphics in kitty" || return 1
+    for v in TMUX STY; do
+        assert_contains "$(export "$v=x"; PATH="$bin:$PATH" TERM=tmux-256color KITTY_WINDOW_ID=1 "$PREVIEW" "$row")" "FMT symbols" "text blocks with $v" || return 1
+    done
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -939,6 +952,7 @@ TESTS=(
     preview_script
     temp_files
     preview_partial_poster
+    preview_tmux
     download_episode
     download_queue
     download_local_playlist
