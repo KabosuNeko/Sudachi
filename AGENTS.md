@@ -99,7 +99,9 @@ speak) and its segments are TS named `.png`, which ffmpeg >= 7 refuses
 `nguonc:*`: an embedded stdlib Python server on 127.0.0.1 (random port) that fetches with
 curl (HTTP/2) using the embed headers, rewrites playlists to `/p.m3u8?u=…&f=.m3u8` and `/s.ts?u=…&f=.ts` (ffmpeg reads the
 format from the URL's end, query included: `?u=…seg.png` was taken for an image), and
-only serves URLs it wrote itself (no open proxy). play_video stops it after the player; a
+only serves URLs it wrote itself (no open proxy). mpv keys its saved positions by path, so
+`stream_url` plays a copy of the proxy's playlist, `$CACHE/playlists/nguonc-<md5 of the episode
+id>.m3u8` (with the KKPhim options for local playlists). play_video stops it after the player; a
 download owns it (the parent clears `NGUONC_PROXY_PID`) and stops it after yt-dlp; it ignores
 SIGHUP like downloads. Without python3 NguonC shows an error.
 Every API request goes through `fetch` (`--retry 2`: timeouts and 5xx only; preview and search pass `--retry 0`); lists and meta go

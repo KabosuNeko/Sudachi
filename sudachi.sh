@@ -519,6 +519,16 @@ stream_url() {
         nguonc:*)
             resolve_stream "$1" || return 1
             nguonc_proxy_start || { show_error "Phát NguonC cần python3 (để chạy proxy cục bộ)"; return 1; }
+            # mpv remembers positions by path, and the proxy's port and link change
+            # every time: play a copy of its playlist under a fixed name.
+            local copy
+            copy="$CACHE/playlists/nguonc-$(hash_url "$1").m3u8"
+            mkdir -p "$CACHE/playlists"
+            if curl -fsS --max-time 60 "$STREAM_URL" -o "$copy.$BASHPID" 2>/dev/null && mv "$copy.$BASHPID" "$copy"; then
+                STREAM_URL="$copy"
+            else
+                rm -f "$copy.$BASHPID"
+            fi
             ;;
         http*.m3u8*) STREAM_URL="$1" ;;
         *) return 1 ;;

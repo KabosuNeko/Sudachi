@@ -970,6 +970,21 @@ test_vlc_notice() {
     assert_contains "$(cat "$TEST_HOME/args")" "VLC thiếu plugin, đang dùng mpv" "home says why mpv plays" || return 1
 }
 
+test_nguonc_fixed_path() {
+    local bin first
+    bin=$(fake_bin curl 'for ((i=1; i<=$#; i++)); do [[ "${!i}" == -o ]] && { j=$((i+1)); echo "#EXTM3U ${*: -3:1}" > "${!j}"; }; done; exit 0')
+    resolve_stream() { STREAM_URL="https://cdn.test/$RANDOM.m3u8"; STREAM_HEADERS=("Referer: x"); }
+    nguonc_proxy_start() { STREAM_URL="http://127.0.0.1:$RANDOM/p.m3u8?u=$RANDOM"; STREAM_HEADERS=(); }
+    PATH="$bin:$PATH" stream_url "nguonc:a:tap-1" || return 1
+    first="$STREAM_URL"
+    assert_contains "$(cat "$first")" "#EXTM3U" "a local copy of the playlist" || return 1
+    PATH="$bin:$PATH" stream_url "nguonc:a:tap-1" || return 1
+    assert_eq "$first" "$STREAM_URL" "same path next time, so mpv finds its position" || return 1
+    PATH="$bin:$PATH" stream_url "nguonc:a:tap-2" || return 1
+    [[ "$first" != "$STREAM_URL" ]] || { echo "episodes must not share a position" >&2; return 1; }
+    assert_eq 2 "$(find "$CACHE/playlists" -type f | wc -l)" "no part files left" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -993,6 +1008,7 @@ TESTS=(
     kkphim_streams_cached
     nguonc_proxy
     stream_url_nguonc
+    nguonc_fixed_path
     play_video_mpv
     play_video_vlc
     preview_script
