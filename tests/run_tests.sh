@@ -957,6 +957,19 @@ test_rewrite_rows_two_windows() {
     assert_eq 46 "$(wc -l < "$HIST")" "saved without flock" || return 1
 }
 
+test_vlc_notice() {
+    local both="$TEST_HOME/vlc-mpv"
+    mkdir -p "$both"
+    printf '#!/bin/bash\n' > "$both/vlc"; chmod +x "$both/vlc"; cp "$both/vlc" "$both/mpv"
+    show_error() { echo "PAUSE" >> "$TEST_HOME/pauses"; }
+    PLAYER_DEFAULT=vlc
+    PATH="$both:$PATH" check_player
+    [[ ! -e "$TEST_HOME/pauses" ]] || { echo "startup must not pause" >&2; return 1; }
+    fzf() { printf '%s\n' "$@" > "$TEST_HOME/args"; return 130; }
+    home
+    assert_contains "$(cat "$TEST_HOME/args")" "VLC thiếu plugin, đang dùng mpv" "home says why mpv plays" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -991,6 +1004,7 @@ TESTS=(
     download_local_playlist
     view_downloads_status
     vlc_plugin_check
+    vlc_notice
     watch_episode_list
     watch_episode_records_after_play
     browse_catalog

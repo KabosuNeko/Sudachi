@@ -37,7 +37,7 @@ the preview window uses `noinfo` so its scroll counter does not cover the title)
 | `fzf` | TUI menus |
 | `jq` | JSON parsing |
 | `curl` | API calls |
-| `mpv` or `vlc` | Video playback; on Arch/CachyOS VLC also needs `vlc-plugin-dvb` (TS demuxer) and `vlc-plugin-ffmpeg` (decoder): `vlc_plays_hls` checks `vlc --list`, `check_player` warns and falls back to mpv |
+| `mpv` or `vlc` | Video playback; on Arch/CachyOS VLC also needs `vlc-plugin-dvb` (TS demuxer) and `vlc-plugin-ffmpeg` (decoder): `vlc_plays_hls` checks `vlc --list`, `check_player` falls back to mpv and says so in home's header (`NOTICE`), or warns when there is no mpv |
 
 | Optional | Purpose |
 |----------|---------|

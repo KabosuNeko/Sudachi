@@ -188,7 +188,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/KabosuNeko/Sudachi/main/
 1. **Nhiều bản phát**: tập có Vietsub, Lồng Tiếng, Thuyết Minh thì Sudachi hỏi chọn, trừ khi đặt **Bản phát ưu tiên** trong Cài đặt.
 2. **KKPhim mở chậm hơn vài giây**: Sudachi dựng lại playlist để bỏ quảng cáo. Đoạn `convertv` (cảnh phim thật có chữ tài trợ đè lên, khoảng 25 giây mỗi tập) được giữ. mpv tua chính xác; VLC tua trong đoạn đó có thể nhảy sai.
 3. **NguonC cần `python3`**: CDN của NguonC không phục vụ mpv/yt-dlp trực tiếp, Sudachi chạy một proxy cục bộ trên `127.0.0.1`.
-4. **VLC trên Arch/CachyOS** cần thêm `vlc-plugin-dvb` và `vlc-plugin-ffmpeg`; thiếu thì Sudachi báo và dùng mpv.
+4. **VLC trên Arch/CachyOS** cần thêm `vlc-plugin-dvb` và `vlc-plugin-ffmpeg`; thiếu thì Sudachi dùng mpv và báo ở màn hình chính.
 5. **Nguồn là bên thứ ba**, có thể đổi hoặc chết bất cứ lúc nào. Lịch sử từ các nguồn cũ (VSMov, AnimeVietsub) không mở được nữa: xóa bằng <kbd>Ctrl</kbd> <kbd>X</kbd>.
 
 ## Dữ liệu

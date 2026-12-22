@@ -683,10 +683,16 @@ vlc_warning() {
     show_error "VLC thiếu plugin phát phim: sudo pacman -S vlc-plugin-dvb vlc-plugin-ffmpeg"
 }
 
+# A line for home's header, instead of a pause at every start.
+NOTICE=""
 check_player() {
     if [[ "$PLAYER_DEFAULT" == vlc ]] && command -v vlc &>/dev/null && ! vlc_plays_hls; then
-        vlc_warning
-        command -v mpv &>/dev/null && PLAYER_DEFAULT="mpv"
+        if command -v mpv &>/dev/null; then
+            PLAYER_DEFAULT="mpv"
+            NOTICE="VLC thiếu plugin, đang dùng mpv"$'\n'"(cài vlc-plugin-dvb vlc-plugin-ffmpeg)"
+        else
+            vlc_warning
+        fi
     fi
     command -v "$PLAYER_DEFAULT" &>/dev/null && return 0
     if command -v mpv &>/dev/null; then
@@ -1042,6 +1048,7 @@ home() {
     while true; do
         header="^L mới · ^A anime · ^B khám phá · ^S yêu thích"$'\n'"^D tải về · ^O cài đặt · ^X xóa khỏi lịch sử"
         [[ "$(cat "$CACHE/update-check" 2>/dev/null)" == new ]] && header+=$'\n'"có bản mới: sudachi -u"
+        [[ -n "$NOTICE" ]] && header+=$'\n'"$NOTICE"
         output=$("$search" "$query" 2>/dev/null | fzf "${FZF_OPTS[@]}" \
             --query="$query" --print-query --phony --prompt="> " \
             --header="$header" \
@@ -1127,6 +1134,7 @@ select_player() {
     [[ -z "$chon" ]] && return
 
     PLAYER_DEFAULT="${chon#*|}"
+    NOTICE=""
     [[ "$PLAYER_DEFAULT" == vlc ]] && ! vlc_plays_hls && vlc_warning
     save_settings
 }
