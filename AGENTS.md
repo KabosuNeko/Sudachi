@@ -167,10 +167,10 @@ drops finished/dead downloads (`download_running`) with their logs, and removes 
 
 ## Architecture notes
 
-- **No `set -euo pipefail`**; `trap cleanup EXIT` removes temp scripts, INT/TERM exit 130.
+- **No `set -euo pipefail`**; `trap cleanup EXIT` removes `$RUN`, INT/TERM exit 130.
 - **FZF_OPTS** global array — all fzf calls reuse it.
 - **Temp scripts**: `create_preview_script` / `create_search_script` write standalone scripts
-  under `$CACHE/` with values baked in at creation time; helpers are embedded with
+  under `$RUN` (`$CACHE/run/<pid>`; startup removes those of dead processes) with values baked in at creation time; helpers are embedded with
   `declare -f` (`get`, `kkphim_list`, `meta`, ...) and must stay self-contained.
 - **All UI text is Vietnamese**; English only in code comments.
 - **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (43 cases,

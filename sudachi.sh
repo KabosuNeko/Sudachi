@@ -6,6 +6,8 @@ HIST="$CONF/history.log"
 FAV="$CONF/favorites.log"
 PROGRESS="$CONF/progress.log"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/sudachi"
+# Scripts and part files of this process; cleanup removes it on exit.
+RUN="$CACHE/run/$$"
 CONFIG_FILE="$CONF/config"
 PLAYER_DEFAULT="mpv"
 # Version picked without asking when an episode has several: "" (ask), Vietsub, Lồng Tiếng, Thuyết Minh.
@@ -18,7 +20,7 @@ API_NGUONC="https://phim.nguonc.com/api"
 UA="Sudachi"
 SELF_URL="https://raw.githubusercontent.com/KabosuNeko/Sudachi/main/sudachi.sh"
 
-mkdir -p "$CONF" "$DL" "$CACHE"
+mkdir -p "$CONF" "$DL" "$RUN"
 touch "$HIST" "$FAV" "$PROGRESS"
 # Rows saved through the K20 addons (until December 2026) name titles "series/<id>"
 # and episodes by addon URLs ".../stream/series/<id>.json": reduce both to the id.
@@ -27,8 +29,12 @@ if grep -qE '(^|\|)(series|movie)/' "$HIST" "$FAV" "$PROGRESS"; then
 fi
 find "$CACHE/desc" "$CACHE/playlists" -type f -mtime +30 -delete 2>/dev/null
 find "$CACHE" -maxdepth 1 -name '*.json' -mmin +60 -delete 2>/dev/null
-
-TEMP_FILES=()
+# Earlier versions left their temp scripts in $CACHE itself.
+find "$CACHE" -maxdepth 1 \( -name 'preview.*.sh' -o -name 'search.*.sh' \) -mmin +1440 -delete 2>/dev/null
+# A killed Sudachi leaves its run directory; the ones of open windows stay.
+for run_dir in "$CACHE"/run/*; do
+    kill -0 "${run_dir##*/}" 2>/dev/null || rm -rf "$run_dir"
+done
 
 C_G='\033[1;32m'
 C_Y='\033[1;33m'
@@ -126,15 +132,8 @@ check_dependencies() {
 }
 
 cleanup() {
-    local f
     nguonc_proxy_stop
-    for f in "${TEMP_FILES[@]}"; do
-        rm -f "$f"
-    done
-}
-
-register_temp() {
-    TEMP_FILES+=("$1")
+    rm -rf "$RUN"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -750,11 +749,8 @@ show_error() { printf "${C_Y}%s${C_R}\n" "$1"; sleep 1; }
 
 
 create_preview_script() {
-    local script
-    script=$(mktemp "$CACHE/preview.XXXXXX.sh") || return 1
-    register_temp "$script"
-
-    cat > "$script" << EOF
+    local script="$RUN/preview.sh"
+    cat > "$script" << EOF || return 1
 #!/bin/bash
 UA="$UA"
 CACHE="$CACHE"
@@ -974,11 +970,8 @@ browse_catalog() {
 
 
 create_search_script() {
-    local script
-    script=$(mktemp "$CACHE/search.XXXXXX.sh") || return 1
-    register_temp "$script"
-
-    cat > "$script" << EOF
+    local script="$RUN/search.sh"
+    cat > "$script" << EOF || return 1
 #!/bin/bash
 UA="$UA"
 API_KKPHIM="$API_KKPHIM"
@@ -1009,10 +1002,10 @@ if [[ \${#1} -lt 2 ]]; then
     exit 0
 fi
 q=\$(jq -rn --arg q "\$1" '\$q|@uri')
-tmp=\$(mktemp -d) || exit 0
-# fzf kills this script on every keystroke; stop the fetches with it.
-trap 'kill \$(jobs -p) 2>/dev/null; rm -rf "\$tmp"' EXIT
-trap 'exit 1' TERM INT
+# fzf kills this script and its fetches (SIGKILL to the group) on every
+# keystroke, so no trap would run: cleanup removes the directory with \$RUN.
+tmp=\$(mktemp -d "$RUN/q.XXXXXX") || exit 0
+trap 'rm -rf "\$tmp"' EXIT
 
 # Both sources in parallel; one title on both becomes one row.
 kkphim_list "v1/api/tim-kiem?keyword=\$q&limit=64" 1 --max-time 6 --retry 0 > "\$tmp/k" 2>/dev/null &
@@ -1072,7 +1065,6 @@ home() {
             *) open_choice "$chon" ;;
         esac
     done
-    rm -f "$search"
 }
 new_releases() { browse_catalog "Phim mới" kkphim_list danh-sach/phim-moi-cap-nhat-v3; }
 anime_mode() { browse_catalog "Anime" kkphim_list "v1/api/danh-sach/hoat-hinh?country=nhat-ban"; }
@@ -1298,7 +1290,7 @@ check_update "${BASH_SOURCE[0]}"
 # An empty list runs no preview, so the last kitty poster would stay on screen.
 [[ "$TERM" == *kitty* || -n "${KITTY_WINDOW_ID:-}${GHOSTTY_RESOURCES_DIR:-}" ]] \
     && FZF_OPTS+=("--bind=zero:execute-silent(printf '\033_Ga=d,d=A\033\\\\' > /dev/tty)")
-# One preview script for every list; cleanup removes it on exit.
+# One preview script for every list.
 PREVIEW=$(create_preview_script) || { show_error "Không tạo được preview"; exit 1; }
 handle_cli_args "$@"
 

@@ -870,6 +870,34 @@ test_check_player() {
     assert_eq 1 "$?" "exit 1 when no player" || return 1
 }
 
+test_temp_files() {
+    local s bin lib_copy="$TEST_HOME/lib.sh"
+    s=$(create_search_script) || return 1
+    assert_contains "$s" "$RUN/" "search script in the run directory" || return 1
+    assert_contains "$PREVIEW" "$RUN/" "preview script too" || return 1
+
+    # What fzf does on a keystroke: SIGKILL while the fetches hang.
+    bin=$(fake_bin curl 'sleep 5')
+    ( PATH="$bin:$PATH" exec setsid "$s" "naruto" ) >/dev/null 2>&1 &
+    local pid=$!
+    sleep 0.3
+    [[ -n "$(find "$RUN" -name 'q.*')" ]] || { echo "query directory must be inside RUN" >&2; return 1; }
+    kill -KILL -- "-$pid" 2>/dev/null
+    cleanup
+    [[ ! -e "$RUN" ]] || { echo "cleanup left the run directory" >&2; return 1; }
+
+    # Next start: a dead process's directory goes, an open window's stays.
+    sleep 30 & local alive=$!
+    mkdir -p "$CACHE/run/$alive" "$CACHE/run/4194999"
+    : > "$CACHE/preview.old.sh"; touch -d "3 days ago" "$CACHE/preview.old.sh"
+    cp "$LIB" "$lib_copy"
+    bash "$lib_copy"
+    kill "$alive"
+    [[ -d "$CACHE/run/$alive" && ! -e "$CACHE/run/4194999" ]] || { echo "wrong run directories removed" >&2; return 1; }
+    [[ ! -e "$CACHE/preview.old.sh" ]] || { echo "old temp script left" >&2; return 1; }
+    assert_eq "$alive" "$(ls "$CACHE/run")" "a finished run leaves nothing" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -895,6 +923,7 @@ TESTS=(
     play_video_mpv
     play_video_vlc
     preview_script
+    temp_files
     download_episode
     download_queue
     download_local_playlist
