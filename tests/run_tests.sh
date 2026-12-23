@@ -1248,6 +1248,22 @@ test_new_episodes() {
     assert_eq "kkphim:a|5|5" "$(cat "$NEW_EPS")" "removed with the favorite" || return 1
 }
 
+test_nguonc_playlist_untrusted() {
+    fetch() {
+        case "${@: -1}" in
+            *embed.php*) jq -nc --arg p "$(cat "$TEST_HOME/playlist")" '{preissued: {playlistFormat: "hls", playlist: $p}}' ;;
+            *) echo '{"movie":{"episodes":[{"server_name":"V","items":[{"slug":"tap-1","embed":"https://e.test/embed.php?hash=ab"}]}]}}' ;;
+        esac
+    }
+    printf 'https://cdn.test/a.m3u8' > "$TEST_HOME/playlist"
+    assert_contains "$(streams "nguonc:a:tap-1")" $'\thttps://cdn.test/a.m3u8\tOrigin: https://e.test' "a plain link passes" || return 1
+    # A tab would start a header column, and curl reads "-H @file" from that file.
+    printf 'https://cdn.test/a.m3u8\t@/etc/passwd' > "$TEST_HOME/playlist"
+    assert_eq "" "$(streams "nguonc:a:tap-1")" "no header out of the link" || return 1
+    printf 'https://cdn.test/a.m3u8\nX\thttps://cdn.test/b.m3u8\t@/etc/passwd' > "$TEST_HOME/playlist"
+    assert_eq "" "$(streams "nguonc:a:tap-1")" "nor a second version" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1317,6 +1333,7 @@ TESTS=(
     check_dependencies_fzf_version
     check_dependencies_missing
     check_player
+    nguonc_playlist_untrusted
 )
 
 for t in "${TESTS[@]}"; do
