@@ -1578,6 +1578,35 @@ test_claim_file() {
     assert_contains "$(cat "$TEST_HOME/b")" "_-_Full_(tap-2).mp4" "shortened names stay apart: $(cat "$TEST_HOME/a")" || return 1
 }
 
+test_packaged_copy() {
+    local self="$TEST_HOME/pkg/sudachi" manual="$TEST_HOME/manual" net pm bin out
+    mkdir -p "$TEST_HOME/pkg"
+    echo '#!/bin/bash' | tee "$self" > "$manual"
+    ln -s "$self" "$TEST_HOME/link"
+    net=$(fake_bin curl 'echo x >> "$HOME/calls"; while [[ $# -gt 0 ]]; do [[ $1 == -o ]] && { printf "#!/bin/bash\necho new\n" > "$2"; exit; }; shift; done; echo new')
+    # Each package manager alone; it owns only $self.
+    for pm in pacman dpkg rpm; do
+        bin=$(fake_bin "$pm" '[[ "${@: -1}" == "$HOME/pkg/sudachi" ]] && echo sudachi-git')
+        if out=$(PATH="$bin:$net:$PATH" self_update "$TEST_HOME/link"); then echo "$pm: -u must fail" >&2; return 1; fi
+        assert_contains "$out" "$pm" "names the package manager" || return 1
+        assert_eq '#!/bin/bash' "$(cat "$self")" "$pm: packaged file untouched" || return 1
+        [[ ! -e "$HOME/calls" ]] || { echo "$pm: nothing to download" >&2; return 1; }
+
+        # "new" may come from an earlier version, or from a manual copy sharing the cache.
+        echo new > "$CACHE/update-check"
+        PATH="$bin:$net:$PATH" check_update "$self"; wait
+        assert_eq ok "$(cat "$CACHE/update-check")" "$pm: no hint left" || return 1
+        touch -d "2 days ago" "$CACHE/update-check"
+        PATH="$bin:$net:$PATH" check_update "$self"; wait
+        assert_eq ok "$(cat "$CACHE/update-check")" "$pm: nor a new one" || return 1
+        [[ ! -e "$HOME/calls" ]] || { echo "$pm: nothing to ask main" >&2; return 1; }
+
+        PATH="$bin:$net:$PATH" self_update "$manual" >/dev/null || return 1
+        assert_contains "$(cat "$manual")" "echo new" "$pm: a manual copy still updates" || return 1
+        rm "$bin/$pm" "$HOME/calls"; echo '#!/bin/bash' > "$manual"
+    done
+}
+
 test_download_after_upgrade() {
     local bin old
     bin=$(fake_bin yt-dlp 'out="${@: -1}"; [[ -e "$out" ]] && exit; { cat "$out.part" 2>/dev/null; echo "$1"; } > "$out.new"; mv "$out.new" "$out"; rm -f "$out.part"')
@@ -1739,6 +1768,7 @@ TESTS=(
     download_own_file
     download_old_rows
     claim_file
+    packaged_copy
     download_after_upgrade
     download_removed_while_naming
 )

@@ -1649,15 +1649,29 @@ settings() {
     esac
 }
 
+# packaged_by <file> -- the package manager that installed it; 1 for a manual copy.
+packaged_by() {
+    if pacman -Qqo "$1"; then echo pacman >&3
+    elif dpkg -S "$1"; then echo dpkg >&3
+    elif rpm -qf "$1"; then echo rpm >&3
+    else return 1
+    fi
+} 3>&1 >/dev/null 2>&1
+
 # self_update <file> -- replace the installed script with the latest one on main.
 # The new copy is written next to it and moved over it only once it downloaded
 # whole and parses, so a failed update leaves the old one working.
 self_update() {
-    local self tmp
+    local self tmp pm
     self=$(readlink -f "$1")
     if [[ ! -f "$self" ]]; then
         echo "Sudachi đang chạy thẳng từ mạng, luôn là bản mới nhất."
         return 0
+    fi
+    # Root could overwrite it, and the next package update would undo or refuse that.
+    if pm=$(packaged_by "$self"); then
+        echo "$self do $pm quản lý: hãy cập nhật bằng trình quản lý gói của máy."
+        return 1
     fi
     tmp=$(mktemp "$self.XXXXXX" 2>/dev/null) || { echo "Không ghi được vào $(dirname "$self")."; return 1; }
     if ! curl -fsSL -A "$UA" --connect-timeout 10 --max-time 60 -o "$tmp" "$SELF_URL" \
@@ -1681,10 +1695,16 @@ self_update() {
 check_update() {
     local self mark="$CACHE/update-check"
     self=$(readlink -f "$1")
-    [[ -f "$self" && -z "$(find "$mark" -mmin -1440 2>/dev/null)" ]] || return 0
+    [[ -f "$self" ]] || return 0
+    # A packaged copy never hints at -u, even when a manual one sharing the cache found "new".
+    if [[ "$(cat "$mark" 2>/dev/null)" == new ]] && packaged_by "$self" >/dev/null; then
+        echo ok > "$mark"
+    fi
+    [[ -z "$(find "$mark" -mmin -1440 2>/dev/null)" ]] || return 0
     # Marked before the fetch, so a failed one waits a day like a good one.
     touch "$mark"
     (
+        packaged_by "$self" >/dev/null && exit
         latest=$(curl -fsSL -A "$UA" --connect-timeout 10 --max-time 30 "$SELF_URL" 2>/dev/null) || exit
         [[ "$latest" == "$(<"$self")" ]] && echo ok > "$mark" || echo new > "$mark"
     ) &
