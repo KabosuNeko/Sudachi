@@ -266,7 +266,8 @@ nguonc_streams() {
             -d '{"action":"bootstrap","referrer":"https://phim.nguonc.com/","frame_origins":["https://phim.nguonc.com"],"request_grant":true,"playlist_format":"hls","pretty_url":true,"path_chunks":true,"bootstrap_format":"json"}' \
             "$host/embed.php?hash=${BASH_REMATCH[2]}") || continue
         playlist=$(jq -r 'select(.turnstileEnabled != true and .preissued.playlistFormat == "hls") | .preissued.playlist // empty' <<< "$boot" 2>/dev/null)
-        [[ -n "$playlist" ]] || continue
+        # Columns are split at tabs, and curl would send the file named by a header "@file".
+        [[ "$playlist" =~ ^https?://[^[:space:]]+$ ]] || continue
         printf 'NguonC · %s\t%s\tOrigin: %s\tReferer: %s/\tUser-Agent: %s\n' "$server" "$playlist" "$host" "$host" "$UA"
     done < <(fetch "$API_NGUONC/film/$1" | jq -r --arg ep "$2" '.movie.episodes[]? | .server_name as $s
         | first(.items[]? | select($ep == "" or .slug == $ep)) | "\($s)\t\(.embed // "")"')
