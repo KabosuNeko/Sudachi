@@ -775,11 +775,17 @@ download_file() {
     printf '%s.mp4' "${name:-sudachi_$(date +%s)}"
 }
 
+# drop_holed_parts <log> <film> -- after a skipped fragment yt-dlp resumes behind the
+# hole and reports success: start over instead.
+drop_holed_parts() {
+    grep -q 'Skipping fragment' "$1" 2>/dev/null && rm -f "$2.part" "$2.ytdl" "$2".part-Frag*
+}
+
 # download_one <title> <resolved> <log> -- run yt-dlp on STREAM_URL (set by
 # stream_url); an empty <resolved> records a failed link instead. The log starts
 # with the version, for a retry.
 download_one() {
-    local title="$1" log_file="$3" h rc out
+    local title="$1" log_file="$3" h rc out file old_log
     local -a hdr=()
     for h in "${STREAM_HEADERS[@]}"; do
         hdr+=(--add-header "$h")
@@ -793,6 +799,10 @@ download_one() {
     if [[ -n "$2" ]]; then
         # -o is a template: a "%" in the path is written "%%".
         out="$DL/$(download_file "$title")"
+        # A run killed after a skip could not drop its parts itself.
+        [[ -s "$TASKS" ]] && while IFS='|' read -r _ file old_log _; do
+            [[ "$file" == "${out##*/}" ]] && drop_holed_parts "$old_log" "$out"
+        done < "$TASKS"
         printf 'Bản: %s\n' "$STREAM_LABEL" > "$log_file"
         yt-dlp "$src_url" "${hdr[@]}" -N 8 --newline -o "${out//%/%%}" >> "$log_file" 2>&1 &
         proc_id $! > "$log_file.pid"
@@ -806,6 +816,7 @@ download_one() {
             mv -f "$out" "${out%.mp4}_thiếu_đoạn.mp4"
             echo "Có đoạn không tải được, bản thiếu lưu ở ${out%.mp4}_thiếu_đoạn.mp4. ^R để tải lại." >> "$log_file"
         fi
+        drop_holed_parts "$log_file" "$out"
     else
         echo "Không lấy được link tải" > "$log_file"
         rc=1
