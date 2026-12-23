@@ -880,7 +880,7 @@ check_player() {
     fi
 }
 
-# read_play_result <mpv log> -- PLAY_PCT is how far in mpv was quit; empty when the
+# read_play_result <mpv log> -- PLAY_PCT is how far in mpv stopped; empty when the
 # episode counts as watched: played to the end, quit in the last 10%
 # (credits), or not known (VLC, or a mpv.conf that turns the terminal off).
 # PLAY_EOF is 1 when it played to the end.
@@ -888,10 +888,12 @@ PLAY_PCT=""
 PLAY_EOF=""
 read_play_result() {
     PLAY_PCT=""
+    grep -q 'Exiting\.\.\. (' "$1" || return 0
+    PLAY_PCT=$(sed -n 's/^POS \([0-9]\{1,3\}\).*/\1/p' "$1" | tail -1)
     if grep -q 'Exiting\.\.\. (End of file)' "$1"; then
-        PLAY_EOF=1
-    elif grep -q 'Exiting\.\.\. (' "$1"; then
-        PLAY_PCT=$(sed -n 's/^POS \([0-9]\{1,3\}\).*/\1/p' "$1" | tail -1)
+        # Without network mpv skips the rest and ends "normally" halfway: not watched.
+        (( ${PLAY_PCT:-100} < 90 )) || { PLAY_EOF=1; PLAY_PCT=""; }
+    else
         PLAY_PCT="${PLAY_PCT:-0}"
         (( PLAY_PCT < 90 )) || PLAY_PCT=""
     fi
