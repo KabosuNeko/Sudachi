@@ -1264,6 +1264,13 @@ test_nguonc_playlist_untrusted() {
     assert_eq "" "$(streams "nguonc:a:tap-1")" "nor a second version" || return 1
 }
 
+test_nguonc_meta_missing_list() {
+    # As NguonC sends it for "conan-nguoi-hung-barbarian": a group without its list.
+    get() { echo '{"movie":{"name":"C","category":{"2":{"group":{"name":"Thể loại"},"list":[{"name":"Hành động"}]},"4":{"group":{"name":"Quốc gia"}}},"episodes":[{"items":[{"name":"Full","slug":"tap-full","embed":"https://e/x"}]}]}}'; }
+    assert_eq "Full|nguonc:c:tap-full" "$(episode_rows "nguonc:c")" "the title opens" || return 1
+    assert_eq '[[],["Hành động"]]' "$(meta "nguonc:c" | jq -c '[.country, .genres]')" "the other groups stay" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1334,6 +1341,7 @@ TESTS=(
     check_dependencies_missing
     check_player
     nguonc_playlist_untrusted
+    nguonc_meta_missing_list
 )
 
 for t in "${TESTS[@]}"; do

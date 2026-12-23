@@ -236,8 +236,8 @@ nguonc_meta() {
         | .movie | select(.) | [(.category // {})[]] as $c
         | {name, description, runtime: .time,
             poster: (if (.poster_url // "") != "" then .poster_url else .thumb_url end),
-            country: [$c[] | select(.group.name == "Quốc gia") | .list[].name],
-            genres: [$c[] | select(.group.name == "Thể loại") | .list[].name], videos: $videos}'
+            country: [$c[] | select(.group.name == "Quốc gia") | .list[]?.name],
+            genres: [$c[] | select(.group.name == "Thể loại") | .list[]?.name], videos: $videos}'
 }
 
 # streams <episode id> -- one line per version: label<TAB>playlist[<TAB>header]...
