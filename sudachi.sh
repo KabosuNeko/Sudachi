@@ -797,16 +797,17 @@ download_file() {
     printf '%s.mp4' "${name:-sudachi_$(date +%s)}"
 }
 
-# settle_hole <log> <film> -- when yt-dlp skipped a fragment: 1 if it did not. Its parts
+# settle_hole <log> <film> -- when yt-dlp skipped a fragment, or counted one that the
+# full disk did not take: 1 if it did not. Its parts
 # go, since it would resume behind the hole and report success, and a film already
 # renamed moves aside, else a retry finds it "already downloaded". The log is marked, so
 # it is held against a run only once.
 settle_hole() {
     local holed="${2%.mp4}_thiếu_đoạn.mp4"
-    grep -q 'Skipping fragment' "$1" 2>/dev/null || return 1
+    grep -qE 'Skipping fragment|No space left on device|Disk quota exceeded' "$1" 2>/dev/null || return 1
     rm -f "$2.part" "$2.ytdl" "$2".part-Frag*
-    sed -i 's/Skipping fragment/Skipped fragment/' "$1"
-    echo "Có đoạn không tải được. ^R để tải lại từ đầu." >> "$1"
+    sed -i 's/Skipping fragment/Skipped fragment/; s/No space left/No space was left/; s/quota exceeded/quota was exceeded/' "$1"
+    echo "Có đoạn không tải hoặc không ghi được. ^R để tải lại từ đầu." >> "$1"
     [[ -f "$2" ]] && mv -f "$2" "$holed" && echo "Bản thiếu lưu ở $holed" >> "$1"
     return 0
 }
