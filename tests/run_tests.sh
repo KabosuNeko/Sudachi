@@ -1388,6 +1388,27 @@ test_download_long_name() {
     assert_eq finished "$(download_state "$log")" "it downloads" || return 1
 }
 
+test_nguonc_proxy_orphan() {
+    command -v python3 >/dev/null || return 0
+    local pid
+    gone() { for _ in {1..30}; do kill -0 "$1" 2>/dev/null || return 0; sleep 0.1; done; return 1; }
+    start='source "$0"; STREAM_URL=https://cdn.test/a.m3u8; STREAM_HEADERS=(); nguonc_proxy_start || exit; echo "$NGUONC_PROXY_PID" > "$HOME/pid"'
+
+    # Killed (not closed) while playing: no trap runs, and the proxy ignores SIGHUP.
+    bash -c "$start"'; kill -KILL $$' "$LIB" >/dev/null 2>&1
+    pid=$(cat "$HOME/pid")
+    [[ -n "$pid" ]] || { echo "proxy did not start" >&2; return 1; }
+    gone "$pid" || { kill "$pid"; echo "proxy outlived its killed owner" >&2; return 1; }
+
+    # Handed to a download: lives on without the window, and ends with the download.
+    bash -c "$start"'; ( for _ in {1..80}; do [[ -e "$HOME/go" ]] && break; sleep 0.05; done ) & nguonc_proxy_release; kill -KILL $$' "$LIB" >/dev/null 2>&1
+    pid=$(cat "$HOME/pid")
+    sleep 0.5
+    kill -0 "$pid" 2>/dev/null || { echo "the download lost its proxy" >&2; return 1; }
+    touch "$HOME/go"
+    gone "$pid" || { kill "$pid"; echo "proxy outlived the download" >&2; return 1; }
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1465,6 +1486,7 @@ TESTS=(
     download_missing_fragment
     download_twice
     download_long_name
+    nguonc_proxy_orphan
 )
 
 for t in "${TESTS[@]}"; do

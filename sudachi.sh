@@ -460,11 +460,12 @@ kkphim_playlist() {
 # other local programs cannot use it as an open proxy. Points STREAM_URL at it;
 # 1 without python3.
 NGUONC_PROXY_PID=""
+NGUONC_PROXY_FD=""
 nguonc_proxy_start() {
     local script="$CACHE/nguonc-proxy.py" portfile port i
     command -v python3 >/dev/null 2>&1 || return 1
     cat > "$script" <<'PROXY'
-import subprocess, sys, urllib.parse
+import os, subprocess, sys, threading, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 root, headers = sys.argv[1], sys.argv[2:]
@@ -514,15 +515,22 @@ class Handler(BaseHTTPRequestHandler):
         return "\n".join(out) + "\n"
 
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-print(server.server_port, flush=True)
+print(server.server_port, os.getpid(), flush=True)
+
+# stdin is a pipe that Sudachi, or the download, holds open. It closes when they are
+# gone, even killed with no chance to stop this proxy.
+def owner_gone():
+    sys.stdin.buffer.read()
+    os._exit(0)
+
+threading.Thread(target=owner_gone, daemon=True).start()
 server.serve_forever()
 PROXY
     portfile=$(mktemp "$CACHE/proxy.XXXXXX") || return 1
     # Ignores SIGHUP like downloads do, so a download through it survives the terminal.
-    ( trap '' HUP; exec python3 -I "$script" "$STREAM_URL" "${STREAM_HEADERS[@]}" > "$portfile" 2>/dev/null ) &
-    NGUONC_PROXY_PID=$!
+    exec {NGUONC_PROXY_FD}> >(trap '' HUP; exec python3 -I "$script" "$STREAM_URL" "${STREAM_HEADERS[@]}" > "$portfile" 2>/dev/null)
     for ((i = 0; i < 50; i++)); do
-        port=$(head -1 "$portfile" 2>/dev/null)
+        read -r port NGUONC_PROXY_PID < "$portfile"
         [[ -n "$port" ]] && break
         sleep 0.1
     done
@@ -537,7 +545,14 @@ PROXY
 
 nguonc_proxy_stop() {
     [[ -n "$NGUONC_PROXY_PID" ]] && kill "$NGUONC_PROXY_PID" 2>/dev/null
+    nguonc_proxy_release
+}
+
+# nguonc_proxy_release -- let go of the proxy; it ends with the last process holding it.
+nguonc_proxy_release() {
+    [[ -n "$NGUONC_PROXY_FD" ]] && exec {NGUONC_PROXY_FD}>&-
     NGUONC_PROXY_PID=""
+    NGUONC_PROXY_FD=""
 }
 
 # stream_url <episode id | playlist URL> -- set STREAM_URL/STREAM_HEADERS.
@@ -747,7 +762,7 @@ download_episode() {
         done
     ) &
     # The downloads own the NguonC proxy now; this shell must not stop it.
-    NGUONC_PROXY_PID=""
+    nguonc_proxy_release
 
     command -v notify-send >/dev/null 2>&1 && notify-send "Sudachi" "⬇ Đang tải: ${items[1]}"
     # Titles come from the API: print them with %s so "\033" or "\c" stay text.

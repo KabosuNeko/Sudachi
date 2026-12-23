@@ -105,8 +105,9 @@ format from the URL's end, query included: `?u=…seg.png` was taken for an imag
 only serves URLs it wrote itself (no open proxy). mpv keys its saved positions by path, so
 `stream_url` plays a copy of the proxy's playlist, `$CACHE/playlists/nguonc-<md5 of the episode
 id>.m3u8` (with the KKPhim options for local playlists). play_video stops it after the player; a
-download owns it (the parent clears `NGUONC_PROXY_PID`) and stops it after yt-dlp; it ignores
-SIGHUP like downloads. Without python3 NguonC shows an error.
+download owns it (the parent calls `nguonc_proxy_release`) and stops it after yt-dlp; it ignores
+SIGHUP like downloads, and exits by itself when the last process holding its stdin pipe
+(`NGUONC_PROXY_FD`, inherited by the download) is gone, SIGKILL included. Without python3 NguonC shows an error.
 Every API request goes through `fetch` (`--retry 2`: timeouts and 5xx only; preview and search pass `--retry 0`); lists and meta go
 through `get` (fails with curl's exit code, which the list functions pass on), which caches them for an hour.
 All sources are third-party and can disappear.
@@ -201,5 +202,5 @@ drops finished/dead downloads with their logs, and removes the old
   under `$RUN` (`$CACHE/run/<pid>`; startup removes those of dead processes) with values baked in at creation time; helpers are embedded with
   `declare -f` (`get`, `kkphim_list`, `meta`, ...) and must stay self-contained.
 - **All UI text is Vietnamese**; English only in code comments.
-- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (67 cases,
+- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (68 cases,
   stubs via `fake_bin`). CI runs `bash -n`, `shellcheck -S warning` (both files) and the suite.
