@@ -405,7 +405,8 @@ kkphim_playlist() {
     out="$CACHE/playlists/kkphim-$(hash_url "$raw").m3u8"
     # Header tags print at once; per-segment tags wait for their segment and are
     # dropped with an ad, so the marker after the ad block still splits the timeline.
-    awk -v dir="$dir" -v host="$host" '
+    # LC_ALL=C: mawk takes the decimal sign from the locale, a comma under vi_VN.
+    LC_ALL=C awk -v dir="$dir" -v host="$host" '
         function abs(u) {
             if (u ~ /^https?:\/\//) return u
             if (u ~ /^\//) return host u
@@ -430,7 +431,7 @@ kkphim_playlist() {
     # lands near the start of the episode. An EDL (mpv's timeline file) of parts
     # split at every splice gives one continuous clock. Part names are relative
     # (resolved next to the EDL) and ASCII, so the %byte-length% prefix is exact.
-    awk -v base="${out%.m3u8}" '
+    LC_ALL=C awk -v base="${out%.m3u8}" '
         function flush(   f, name) {
             if (n == 0) return
             f = sprintf("%s-%03d.m3u8", base, ++k)

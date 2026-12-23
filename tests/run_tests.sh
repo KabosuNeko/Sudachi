@@ -1283,6 +1283,18 @@ test_api_names_untrusted() {
     assert_eq "1-[2J-|kkphim:a:1" "$(episode_rows "kkphim:a")" "episode names" || return 1
 }
 
+test_kkphim_playlist_locale() {
+    local bin real
+    # mawk (Debian, Ubuntu) reads and prints decimals as the locale does: under vi_VN
+    # "3.84" is 3, and the EDL cuts the end off every part.
+    real=$(type -P awk)
+    bin=$(fake_bin awk "echo \"\${LC_ALL:-unset}\" >> \"\$HOME/locales\"; exec '$real' \"\$@\"")
+    curl() { printf '#EXTM3U\n#EXTINF:3.84,\na.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:2.5,\nb.ts\n#EXT-X-ENDLIST\n'; }
+    PATH="$bin:$PATH" LC_ALL="" kkphim_playlist "https://cdn.test/v/index.m3u8" >/dev/null || return 1
+    assert_eq $'C\nC' "$(cat "$HOME/locales")" "both awks count in the C locale" || return 1
+    assert_contains "$(cat "$CACHE"/playlists/*.edl)" "length=3.840" "part length" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1355,6 +1367,7 @@ TESTS=(
     nguonc_playlist_untrusted
     nguonc_meta_missing_list
     api_names_untrusted
+    kkphim_playlist_locale
 )
 
 for t in "${TESTS[@]}"; do
