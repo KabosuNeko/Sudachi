@@ -926,7 +926,8 @@ read_play_result() {
     PLAY_PCT=$(sed -n 's/^POS \([0-9]\{1,3\}\).*/\1/p' "$1" | tail -1)
     if grep -q 'Exiting\.\.\. (End of file)' "$1"; then
         # Without network mpv skips the rest and ends "normally" halfway: not watched.
-        (( ${PLAY_PCT:-100} < 90 )) || { PLAY_EOF=1; PLAY_PCT=""; }
+        # A seek past the end stops at a low percent too, but fails no segment.
+        (( ${PLAY_PCT:-100} < 90 )) && grep -q 'Failed to open segment' "$1" || { PLAY_EOF=1; PLAY_PCT=""; }
     else
         PLAY_PCT="${PLAY_PCT:-0}"
         (( PLAY_PCT < 90 )) || PLAY_PCT=""
@@ -967,7 +968,7 @@ play_video() {
             args=("$media" "--title=$title" "--force-window" "--save-position-on-quit"
                 "--cache=yes" "--demuxer-seekable-cache=yes" "--demuxer-max-bytes=150M" "--demuxer-max-back-bytes=100M"
                 # What read_play_result reads.
-                '--term-status-msg=POS ${=percent-pos}' "--no-quiet" "--msg-level=all=no,cplayer=info,statusline=status")
+                '--term-status-msg=POS ${=percent-pos}' "--no-quiet" "--msg-level=all=no,cplayer=info,statusline=status,ffmpeg/demuxer=warn")
             for h in "${STREAM_HEADERS[@]}"; do
                 # -append takes one header verbatim; User-Agent values contain commas.
                 args+=("--http-header-fields-append=$h")
