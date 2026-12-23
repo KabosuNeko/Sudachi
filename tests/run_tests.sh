@@ -1343,6 +1343,24 @@ test_download_twice() {
     wait
 }
 
+test_download_long_name() {
+    local bin long file log
+    assert_eq "X_-_Tập_1.mp4" "$(download_file "X - Tập 1")" "a short name stays as it is" || return 1
+    long=$(printf 'Chuyển Sinh Thành Đệ Thất Hoàng Tử %.0s' {1..8})
+    file=$(download_file "$long- Tập 12")
+    (( $(printf '%s' "$file" | wc -c) <= 204 )) || { echo "too long for the disk: $file" >&2; return 1; }
+    assert_eq "_-_Tập_12.mp4" "${file: -13}" "the episode stays at the end" || return 1
+    printf '%s' "$file" | jq -Rse 'contains("\ufffd") | not' >/dev/null || { echo "a letter was cut in half: $file" >&2; return 1; }
+    (( $(download_file "$(printf 'Ậ%.0s' {1..300})" | wc -c) <= 204 )) || { echo "no episode: still too long" >&2; return 1; }
+
+    bin=$(fake_bin yt-dlp ':')
+    stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); }
+    notify-send() { :; }
+    PATH="$bin:$PATH" download_episode "kkphim:x:12" "$long- Tập 12" >/dev/null; wait
+    log=$(cut -d'|' -f3 "$TASKS")
+    assert_eq finished "$(download_state "$log")" "it downloads" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1419,6 +1437,7 @@ TESTS=(
     connection_lost
     download_missing_fragment
     download_twice
+    download_long_name
 )
 
 for t in "${TESTS[@]}"; do

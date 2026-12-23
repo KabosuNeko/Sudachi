@@ -757,10 +757,21 @@ download_episode() {
     sleep 1
 }
 
-# download_file <title> -- the file name it is saved under.
+# download_file <title> -- the file name it is saved under. File systems take 255
+# bytes, and the logs and yt-dlp's parts add to it: longer titles lose their end,
+# not the episode.
 download_file() {
-    local name
+    local name ep
     name=$(printf '%s' "$1" | sed 's|[/\\:*?"<>|]| - |g' | tr -s ' ' | sed 's/^ *//;s/ *$//' | tr ' ' '_')
+    local LC_ALL=C  # lengths in bytes
+    if (( ${#name} > 200 )); then
+        ep="_-_${name##*_-_}"
+        (( ${#ep} < 100 )) || ep=""
+        name="${name:0:200 - ${#ep}}"
+        # Drop the last letter, which may be cut in half.
+        while [[ "$name" == *[$'\x80'-$'\xbf'] ]]; do name="${name%?}"; done
+        name="${name%?}$ep"
+    fi
     printf '%s.mp4' "${name:-sudachi_$(date +%s)}"
 }
 
