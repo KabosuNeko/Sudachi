@@ -115,6 +115,14 @@ mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/KabosuNeko
 
 Rồi gõ `sudachi`. Thiếu gói nào Sudachi sẽ báo kèm lệnh cài.
 
+**Arch / CachyOS** có thể cài bằng pacman thay cho hai bước trên: thêm [repo kabosu](https://github.com/KabosuNeko/my-arch-repo#dùng-repo), rồi
+
+```bash
+sudo pacman -Syu sudachi-git
+```
+
+Cài kiểu này thì cập nhật bằng `pacman -Syu`, không dùng `sudachi -u`. Đừng cài gói `sudachi` trên AUR: đó là chương trình khác.
+
 > [!TIP]
 > Cập nhật: `sudachi -u` (màn hình chính báo khi có bản mới). Gỡ: `rm ~/.local/bin/sudachi` (dữ liệu ở `~/.config/sudachi` và `~/.cache/sudachi`).
 
