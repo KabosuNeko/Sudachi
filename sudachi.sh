@@ -10,6 +10,8 @@ CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/sudachi"
 # Scripts and part files of this process; cleanup removes it on exit.
 RUN="$CACHE/run/$$"
 TASKS="$CACHE/downloads/tasks.log"
+# Which episode and version each downloaded file is; next to them, so it goes where they go.
+FILES="$DL/.sudachi-files"
 CONFIG_FILE="$CONF/config"
 PLAYER_DEFAULT="mpv"
 # Version picked without asking when an episode has several: "" (ask), Vietsub, Lồng Tiếng, Thuyết Minh.
@@ -214,7 +216,7 @@ nguonc_list() {
             .original_name // "" | gsub("[|~^[:cntrl:]]"; "/"))"' <<< "$body"
 }
 
-# meta <id> [curl options] -- {name, description, runtime, poster, country,
+# meta <id> [curl options] -- {name, year, description, runtime, poster, country,
 # genres, videos: [{id, title}]}; Vietsub and dubbed servers list the same
 # episodes, so each episode slug appears once.
 meta() {
@@ -226,7 +228,7 @@ kkphim_meta() {
     get "$API_KKPHIM/phim/$1" "${@:2}" | jq -ce --arg id "kkphim:$1" '
         (reduce (.episodes[]?.server_data[]? | select((.link_m3u8 // "") != "")) as $e ({};
             .[$e.slug] //= $e.name) | to_entries | map({id: "\($id):\(.key)", title: .value})) as $videos
-        | .movie | select(.) | {name, description: .content, runtime: .time, poster: .poster_url,
+        | .movie | select(.) | {name, year, description: .content, runtime: .time, poster: .poster_url,
             country: [.country[]?.name], genres: [.category[]?.name], videos: $videos}'
 }
 
@@ -236,6 +238,7 @@ nguonc_meta() {
             .[$e.slug] //= $e.name) | to_entries | map({id: "\($id):\(.key)", title: .value})) as $videos
         | .movie | select(.) | [(.category // {})[]] as $c
         | {name, description, runtime: .time,
+            year: [$c[] | select(.group.name == "Năm") | .list[]?.name][0],
             poster: (if (.poster_url // "") != "" then .poster_url else .thumb_url end),
             country: [$c[] | select(.group.name == "Quốc gia") | .list[]?.name],
             genres: [$c[] | select(.group.name == "Thể loại") | .list[]?.name], videos: $videos}'
@@ -716,36 +719,118 @@ forget_download() {
         file=$(awk -F'|' -v l="$1" '$3 == l {print $2}' "$TASKS")
         [[ -n "$file" ]] && settle_hole "$1" "$DL/$file"
     fi
+    # Its row may be all that tells whose file it is. Whoever holds the lock notes it too.
+    ( if command -v flock >/dev/null; then flock -n 9 || exit; fi; note_files ) 9< "$CACHE"
     rewrite_rows "$TASKS" 3 "$1" && rm -f "$1" "$1.rc" "$1.pid"
 }
 
-# download_busy <file> -- whether a download saved under this name is running or waiting.
-download_busy() {
-    local file log
-    [[ -s "$TASKS" ]] && while IFS='|' read -r _ file log _; do
-        [[ "$file" == "$1" && "$(download_state "$log")" == @(running|waiting) ]] && return 0
+# note_files -- add the downloads of versions without $FILES to it, from their rows and
+# logs. Several may name one file: it is of the last one that wrote to it.
+note_files() {
+    local file log id version
+    local -A owner=()
+    touch "$FILES"
+    while IFS='|' read -r file _; do
+        [[ -n "$file" ]] && owner[$file]=known
+    done < "$FILES"
+    while IFS='|' read -r _ file log id; do
+        [[ -n "$file" && -n "$id" && "${owner[$file]:-}" != known ]] || continue
+        version=""
+        { IFS= read -r version < "$log"; } 2>/dev/null
+        [[ "$version" == "Bản: "* ]] || continue
+        if [[ -z "${owner[$file]:-}" ]] || { grep -qE '^\[download\] +[0-9.]+%' "$log" &&
+            ! grep -q 'has already been downloaded' "$log"; }; then
+            owner[$file]="$id|$(sanitize_field "${version#Bản: }")"
+        fi
     done < "$TASKS"
-    return 1
+    for file in "${!owner[@]}"; do
+        [[ "${owner[$file]}" == known ]] || rewrite_rows "$FILES" 1 "$file" "$file|${owner[$file]}"
+    done
 }
+
+# claim_file <title> <episode id> <version> <pid> -- print the file name for this content
+# and note it in $FILES (rows: file|episode id|version|proc_id of the shell downloading it),
+# so no other film, episode or version is saved over it or resumes its parts. The plain
+# name goes to whoever comes first; the others add what tells them apart. 2 when another
+# shell is downloading the same content. Locked, since two queues may ask at once.
+claim_file() (
+    declare -A owner=() holder=()
+    if command -v flock >/dev/null; then flock 9; fi
+    note_files
+    mine="$2|$(sanitize_field "$3")"
+    while IFS='|' read -r file id version proc; do
+        [[ -n "$file" ]] || continue
+        owner[$file]="$id|$version"
+        [[ -n "$proc" && "$(proc_id "${proc%% *}")" == "$proc" ]] && holder[$file]="${proc%% *}"
+    done < "$FILES"
+    # A queue started by a version without $FILES (its logs are <time>_<file>.log) may
+    # still be at work; what waits there has no version yet.
+    while IFS='|' read -r _ file log id; do
+        [[ "${log##*/}" =~ ^[0-9]+_ && "$(download_state "$log")" == @(running|waiting) ]] || continue
+        read -r proc _ 2>/dev/null < "$log.pid"
+        holder[$file]="${proc:-old}"
+        [[ "$id" == "$2" && -z "${owner[$file]:-}" ]] && owner[$file]="$mine"
+    done < "$TASKS"
+    taken() {
+        [[ -n "${holder[$1]:-}" || -e "$DL/$1" || -e "$DL/$1.part" || -e "$DL/$1.ytdl" || -e "$DL/${1%.mp4}_thiếu_đoạn.mp4" ]]
+    }
+
+    base=$(download_file "$1")
+    name=""
+    for file in "$base" "${!owner[@]}"; do
+        [[ "${owner[$file]:-}" == "$mine" ]] && taken "$file" && { name="$file"; break; }
+    done
+    if [[ -n "$name" ]]; then
+        # $$ claims for the download it is about to start.
+        [[ -z "${holder[$name]:-}" || "${holder[$name]}" == "$4" || "${holder[$name]}" == "$$" ]] || exit 2
+    elif ! taken "$base"; then
+        name="$base"
+    else
+        id="${owner[$base]:-}"
+        id="${id%%|*}"
+        if [[ "$id" == "$2" ]]; then
+            tags=("${3#* · }")
+        elif [[ "$2" == *:*:* && "${id%:*}" == "${2%:*}" ]]; then
+            tags=("${2##*:}")
+        else
+            tags=("$(meta "$2" --max-time 5 --retry 0 2>/dev/null | jq -r '.year // empty' | grep -oE -m1 '[0-9]{4}')" "${3#* · }")
+        fi
+        for tag in "${tags[@]}" "$(hash_url "$mine")"; do
+            [[ -n "$tag" ]] || continue
+            tag=$(download_file "$tag")
+            tag="${tag%.mp4}"
+            # Room for the suffixes of logs and parts; the hash always fits.
+            (( ${#tag} == 32 )) && tag="${tag:0:8}"
+            (( $(printf '%s' "$tag" | wc -c) <= 24 )) || continue
+            name="${base%.mp4}_($tag).mp4"
+            taken "$name" || break
+        done
+    fi
+    rewrite_rows "$FILES" 1 "$name" "$name|$mine|$(proc_id "$4")"
+    printf '%s' "$name"
+) 9< "$CACHE"
 
 # download_episode <url> <title> [<url> <title>]... -- download in the background,
 # one episode after another. The first link is resolved here (it may ask for a
 # version); later ones only when their turn comes, since NguonC links expire in
 # minutes.
 download_episode() {
-    local -a items=()
+    local -a items=("$@")
+    local first
     if ! command -v yt-dlp >/dev/null 2>&1; then
         show_error "Thiếu yt-dlp để tải phim"
         return 1
     fi
-    while (( $# )); do
-        # Two yt-dlp on one file take each other's fragments, and both fail.
-        download_busy "$(download_file "$2")" || items+=("$1" "$2")
-        shift 2
-    done
-    (( ${#items[@]} )) || { show_error "Tập này đang tải hoặc đang chờ"; return 1; }
-    stream_url "${items[0]}" || { show_error "Không lấy được link tải"; return 1; }
     mkdir -p "$CACHE/downloads"
+    touch "$TASKS"
+    while (( ${#items[@]} )); do
+        stream_url "${items[0]}" || { show_error "Không lấy được link tải"; return 1; }
+        # Two yt-dlp on one file take each other's fragments, and both fail.
+        first=$(claim_file "${items[1]}" "${items[0]}" "$STREAM_LABEL" "$$") && break
+        nguonc_proxy_stop
+        items=("${items[@]:2}")
+    done
+    (( ${#items[@]} )) || { show_error "Tập này đang tải"; return 1; }
     (
         # Closing the terminal must not kill the downloads; yt-dlp inherits this.
         trap '' HUP
@@ -753,10 +838,11 @@ download_episode() {
         local i ok now file self=$BASHPID  # read here: inside $( ) it is another shell
         local -a logs
         printf -v now '%(%s)T' -1
-        touch "$TASKS"
         for ((i = 0; i < ${#items[@]}; i += 2)); do
+            # The others get theirs when their version is known, in download_one.
             file=$(download_file "${items[i + 1]}")
-            logs[i]="$CACHE/downloads/${now}_$file.log"
+            logs[i]="$CACHE/downloads/${now}-$self-${i}_$file.log"
+            (( i == 0 )) && file="$first"
             printf '%s queue' "$(proc_id "$self")" > "${logs[i]}.pid"
             rewrite_rows "$TASKS" 3 "${logs[i]}" "$(sanitize_field "${items[i + 1]}")|$file|${logs[i]}|${items[i]}"
         done
@@ -767,7 +853,7 @@ download_episode() {
             fi
             # Removed from the list while it waited or its link was asked for.
             [[ -f "${logs[i]}.pid" ]] || { nguonc_proxy_stop; continue; }
-            download_one "${items[i + 1]}" "$ok" "${logs[i]}"
+            download_one "${items[i + 1]}" "$ok" "${logs[i]}" "${items[i]}" "$self"
         done
     ) &
     # The downloads own the NguonC proxy now; this shell must not stop it.
@@ -781,7 +867,7 @@ download_episode() {
     sleep 1
 }
 
-# download_file <title> -- the file name it is saved under. File systems take 255
+# download_file <title> -- the plain file name for it (see claim_file). File systems take 255
 # bytes, and the logs and yt-dlp's parts add to it: longer titles lose their end,
 # not the episode.
 download_file() {
@@ -814,8 +900,8 @@ settle_hole() {
     return 0
 }
 
-# download_one <title> <resolved> <log> -- run yt-dlp on STREAM_URL (set by
-# stream_url); an empty <resolved> records a failed link instead. The log starts
+# download_one <title> <resolved> <log> <episode id> <pid> -- run yt-dlp on STREAM_URL (set by
+# stream_url) in the shell <pid>; an empty <resolved> records a failed link instead. The log starts
 # with the version, for a retry.
 download_one() {
     local title="$1" log_file="$3" h rc out file old_log
@@ -830,8 +916,23 @@ download_one() {
     fi
 
     if [[ -n "$2" ]]; then
+        file=$(claim_file "$title" "$4" "$STREAM_LABEL" "$5")
+        if (( $? == 2 )); then
+            # Another queue is at it: once is enough.
+            nguonc_proxy_stop
+            forget_download "$log_file"
+            return
+        fi
         # -o is a template: a "%" in the path is written "%%".
-        out="$DL/$(download_file "$title")"
+        out="$DL/$file"
+        # Removed from the list while the name was looked for.
+        if [[ ! -f "$log_file.pid" ]]; then
+            nguonc_proxy_stop
+            rewrite_rows "$FILES" 1 "$file" "$file|$4|$(sanitize_field "$STREAM_LABEL")"
+            return
+        fi
+        # It was queued under its plain name.
+        grep -qF "|$file|$log_file|" "$TASKS" || rewrite_rows "$TASKS" 3 "$log_file" "$(sanitize_field "$title")|$file|$log_file|$4"
         # A run killed after a skip could not settle it itself.
         [[ -s "$TASKS" ]] && while IFS='|' read -r _ file old_log _; do
             [[ "$file" == "${out##*/}" ]] && settle_hole "$old_log" "$out"
@@ -844,6 +945,8 @@ download_one() {
         # yt-dlp skips a fragment it cannot get and still exits 0. Not
         # --abort-on-unavailable-fragments: with -N it loses fragments when it resumes.
         settle_hole "$log_file" "$out" && (( rc == 0 )) && rc=1
+        # Done with it: the row stays, without a holder.
+        rewrite_rows "$FILES" 1 "${out##*/}" "${out##*/}|$4|$(sanitize_field "$STREAM_LABEL")"
     else
         echo "Không lấy được link tải" > "$log_file"
         rc=1

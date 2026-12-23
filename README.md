@@ -210,7 +210,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/KabosuNeko/Sudachi/main/
 | `~/.config/sudachi/config` | Trình phát (`PLAYER_DEFAULT=mpv` / `vlc`), bản phát ưu tiên (`VERSION_PREF`), tự phát tập kế (`AUTO_NEXT=1`); đổi trong Cài đặt |
 | `~/.config/sudachi/*.log` | Lịch sử, yêu thích, tập đang xem, số tập của phim yêu thích |
 | `~/.cache/sudachi/` | Cache API, poster, log tải; **Cài đặt > Xóa cache** để dọn |
-| `~/Downloads/Sudachi-Downloaded/` | Phim đã tải |
+| `~/Downloads/Sudachi-Downloaded/` | Phim đã tải. Tên đã thuộc phim, tập hoặc bản phát khác thì thêm phần phân biệt, ví dụ `..._(2011).mp4`, `..._(Lồng_Tiếng).mp4`; file ẩn `.sudachi-files` ghi file nào là tập nào |
 
 <div align="center">
 
