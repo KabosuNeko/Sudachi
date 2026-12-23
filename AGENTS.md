@@ -133,7 +133,8 @@ Data flow:
   after another; all are in `tasks.log` from the start ("đang chờ"; removing one there takes it
   off the queue; an episode whose file is running or waiting is not queued again), and a later link that fails gets rc 1.
   yt-dlp exits 0 after "Skipping fragment": `download_one` records rc 1 and renames the film to
-  `..._thiếu_đoạn.mp4`. Do NOT use `--abort-on-unavailable-fragments`: with `-N` a worker closes
+  `..._thiếu_đoạn.mp4`; stopped after a skip, its parts are dropped (`drop_holed_parts`), since yt-dlp
+  would resume behind the hole. Do NOT use `--abort-on-unavailable-fragments`: with `-N` a worker closes
   the file while another fragment is written, and resuming loses it (seen with yt-dlp 2026.12.12)
 - `Ctrl+F` → favorite
 - `Esc` → back to the list it was opened from (home keeps its query via `--print-query`,

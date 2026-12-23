@@ -1329,6 +1329,27 @@ test_download_missing_fragment() {
     download_episode "kkphim:x:1" "X - Tập 1" >/dev/null; wait
     assert_eq finished "$(download_state "$(tail -1 "$TASKS" | cut -d'|' -f3)")" "a retry gets it all" || return 1
     [[ -e "$DL/X_-_Tập_1.mp4" ]] || { echo "whole file missing" >&2; return 1; }
+
+    # Stopped after a skip, by ^X or (no .rc) with the computer: the parts already
+    # lack that fragment, and yt-dlp would go on behind it.
+    local out="$DL/Y_-_Tập_1.mp4" old="$CACHE/downloads/0_Y.log"
+    fake_bin yt-dlp 'out="${@: -1}"; ls "$out".* > "$HOME/parts" 2>/dev/null; touch "$out.part" "$out.ytdl" "$out.part-Frag9"
+[[ -e "$HOME/ok" ]] || echo "[download] fragment not found; Skipping fragment 8 ..."; exit 143' >/dev/null
+    rm "$HOME/ok"
+    download_episode "kkphim:y:1" "Y - Tập 1" >/dev/null; wait
+    assert_eq cancelled "$(download_state "$(tail -1 "$TASKS" | cut -d'|' -f3)")" "cancelled" || return 1
+    assert_eq "" "$(find "$DL" -name 'Y_*')" "parts with a hole are dropped" || return 1
+
+    touch "$HOME/ok" "$out.part" "$out.ytdl"
+    echo "[download] fragment not found; Skipping fragment 8 ..." > "$old"
+    echo "1 1" > "$old.pid"
+    echo "Y - Tập 1|Y_-_Tập_1.mp4|$old|kkphim:y:1" > "$TASKS"
+    echo unset > "$HOME/parts"
+    download_episode "kkphim:y:1" "Y - Tập 1" >/dev/null; wait
+    assert_eq "" "$(cat "$HOME/parts")" "also when the last run was killed" || return 1
+    : > "$old"
+    download_episode "kkphim:y:1" "Y - Tập 1" >/dev/null; wait
+    assert_eq 3 "$(wc -l < "$HOME/parts")" "whole parts are resumed" || return 1
 }
 
 test_download_twice() {
