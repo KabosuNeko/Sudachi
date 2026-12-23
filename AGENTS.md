@@ -144,7 +144,8 @@ Data flow:
   `tiếp: <ep>` or `đã xem hết, tập cuối`. `read_play_result` takes this from mpv's output
   (`--term-status-msg` percent, `Exiting... (End of file)` or `(Quit)`); from 90% on an episode
   counts as watched. mpv also says "End of file" when the network drops (it skips the segments it
-  cannot get), so an end before 90% is unfinished and stops Tự phát tập kế. VLC tells nothing: always watched
+  cannot get), so an end before 90% with "Failed to open segment" in its log is unfinished and stops
+  Tự phát tập kế; without it the user seeked past the end: watched. VLC tells nothing: always watched
 
 ## Screens
 
