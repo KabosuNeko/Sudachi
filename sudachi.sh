@@ -694,7 +694,8 @@ download_state() {
     echo stopped
 }
 
-# cancel_download <log> -- stop its yt-dlp; the parts stay, so a retry goes on from them.
+# cancel_download <log> -- stop its yt-dlp; the parts stay for a retry, unless one is
+# missing (settle_hole).
 cancel_download() {
     local pid kind i
     read -r pid _ kind 2>/dev/null < "$1.pid"
@@ -707,8 +708,14 @@ cancel_download() {
     return 1
 }
 
-# forget_download <log> -- drop it from the list; the video file stays.
+# forget_download <log> -- drop it from the list; the video file stays. The log may be
+# the only record of a hole in the parts of a killed run.
 forget_download() {
+    local file
+    if [[ "$(download_state "$1")" != finished ]]; then
+        file=$(awk -F'|' -v l="$1" '$3 == l {print $2}' "$TASKS")
+        [[ -n "$file" ]] && settle_hole "$1" "$DL/$file"
+    fi
     rewrite_rows "$TASKS" 3 "$1" && rm -f "$1" "$1.rc" "$1.pid"
 }
 
@@ -790,10 +797,18 @@ download_file() {
     printf '%s.mp4' "${name:-sudachi_$(date +%s)}"
 }
 
-# drop_holed_parts <log> <film> -- after a skipped fragment yt-dlp resumes behind the
-# hole and reports success: start over instead.
-drop_holed_parts() {
-    grep -q 'Skipping fragment' "$1" 2>/dev/null && rm -f "$2.part" "$2.ytdl" "$2".part-Frag*
+# settle_hole <log> <film> -- when yt-dlp skipped a fragment: 1 if it did not. Its parts
+# go, since it would resume behind the hole and report success, and a film already
+# renamed moves aside, else a retry finds it "already downloaded". The log is marked, so
+# it is held against a run only once.
+settle_hole() {
+    local holed="${2%.mp4}_thiếu_đoạn.mp4"
+    grep -q 'Skipping fragment' "$1" 2>/dev/null || return 1
+    rm -f "$2.part" "$2.ytdl" "$2".part-Frag*
+    sed -i 's/Skipping fragment/Skipped fragment/' "$1"
+    echo "Có đoạn không tải được. ^R để tải lại từ đầu." >> "$1"
+    [[ -f "$2" ]] && mv -f "$2" "$holed" && echo "Bản thiếu lưu ở $holed" >> "$1"
+    return 0
 }
 
 # download_one <title> <resolved> <log> -- run yt-dlp on STREAM_URL (set by
@@ -814,24 +829,18 @@ download_one() {
     if [[ -n "$2" ]]; then
         # -o is a template: a "%" in the path is written "%%".
         out="$DL/$(download_file "$title")"
-        # A run killed after a skip could not drop its parts itself.
+        # A run killed after a skip could not settle it itself.
         [[ -s "$TASKS" ]] && while IFS='|' read -r _ file old_log _; do
-            [[ "$file" == "${out##*/}" ]] && drop_holed_parts "$old_log" "$out"
+            [[ "$file" == "${out##*/}" ]] && settle_hole "$old_log" "$out"
         done < "$TASKS"
         printf 'Bản: %s\n' "$STREAM_LABEL" > "$log_file"
         yt-dlp "$src_url" "${hdr[@]}" -N 8 --newline -o "${out//%/%%}" >> "$log_file" 2>&1 &
         proc_id $! > "$log_file.pid"
         wait $!
         rc=$?
-        # yt-dlp skips a fragment it cannot get and still exits 0. The film moves aside,
-        # else a retry would find it "already downloaded". Not --abort-on-unavailable-fragments:
-        # with -N it loses fragments when it resumes.
-        if (( rc == 0 )) && grep -q 'Skipping fragment' "$log_file"; then
-            rc=1
-            mv -f "$out" "${out%.mp4}_thiếu_đoạn.mp4"
-            echo "Có đoạn không tải được, bản thiếu lưu ở ${out%.mp4}_thiếu_đoạn.mp4. ^R để tải lại." >> "$log_file"
-        fi
-        drop_holed_parts "$log_file" "$out"
+        # yt-dlp skips a fragment it cannot get and still exits 0. Not
+        # --abort-on-unavailable-fragments: with -N it loses fragments when it resumes.
+        settle_hole "$log_file" "$out" && (( rc == 0 )) && rc=1
     else
         echo "Không lấy được link tải" > "$log_file"
         rc=1

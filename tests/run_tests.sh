@@ -1409,6 +1409,44 @@ test_nguonc_proxy_orphan() {
     gone "$pid" || { kill "$pid"; echo "proxy outlived the download" >&2; return 1; }
 }
 
+test_download_hole_once() {
+    local out="$DL/X_-_Tập_1.mp4" log
+    # $HOME/do says how the run goes; the parts it found are listed in $HOME/parts.
+    local bin
+    bin=$(fake_bin yt-dlp 'out="${@: -1}"; ls "$out".* > "$HOME/parts" 2>/dev/null; . "$HOME/do"')
+    local PATH="$bin:$PATH"
+    stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); }
+    notify-send() { :; }
+    sleep() { :; }
+    run() { echo "$1" > "$HOME/do"; download_episode "kkphim:x:1" "X - Tập 1" >/dev/null; wait; log=$(tail -1 "$TASKS" | cut -d'|' -f3); }
+    local skip='echo "[download] fragment not found; Skipping fragment 8 ..."; '
+
+    # ^X while yt-dlp fixes up the renamed film.
+    run "$skip"'touch "$out"; exit 143'
+    assert_eq cancelled "$(download_state "$log")" "cancelled" || return 1
+    [[ ! -e "$out" && -e "${out%.mp4}_thiếu_đoạn.mp4" ]] || { echo "a holed film kept the name of a whole one" >&2; return 1; }
+
+    # That row stays listed: it must not cost a later run its good parts.
+    command sleep 1.1
+    run 'touch "$out.part" "$out.ytdl"; exit 143'
+    command sleep 1.1
+    run 'exit 143'
+    assert_eq 2 "$(wc -l < "$HOME/parts")" "good parts are resumed" || return 1
+
+    # Killed after a skip (no .rc), then removed from the list with its log.
+    echo "[download] fragment not found; Skipping fragment 8 ..." > "$log"
+    rm "$log.rc"; echo "1 1" > "$log.pid"
+    forget_download "$log"
+    assert_eq "" "$(find "$DL" -name '*.mp4.*')" "the parts go with the only record of the hole" || return 1
+
+    # A film finished before this was noticed is the user's: removing its row leaves it.
+    touch "$out"
+    run "$skip"'touch "$out"; exit 0'
+    echo "[download] Skipping fragment 8 ..." > "$log"; echo 0 > "$log.rc"; touch "$out"
+    forget_download "$log"
+    [[ -e "$out" ]] || { echo "^X on a finished row moved the film" >&2; return 1; }
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1487,6 +1525,7 @@ TESTS=(
     download_twice
     download_long_name
     nguonc_proxy_orphan
+    download_hole_once
 )
 
 for t in "${TESTS[@]}"; do
