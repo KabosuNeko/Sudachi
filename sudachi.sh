@@ -81,7 +81,8 @@ save_settings() {
 }
 
 # List rows are name|year|provider|id|poster|original name (group_results puts the
-# alternatives, "id~name^id~name", in the last field); this prepends the
+# alternatives, "id~name^id~name", in the last field), names without "|" and control
+# characters (they also reach the terminal outside fzf); this prepends the
 # display column, so fzf shows field 1 and hands back the rest.
 format_movie_items() {
     awk -F'|' '{
@@ -196,9 +197,9 @@ kkphim_list() {
     jq -r --argjson p "$2" '
         select(((.pagination // .data.params.pagination).currentPage // $p) == $p)
         | (.items // .data.items)[]?
-        | "\(.name | gsub("[|\n]"; "-"))|\(.year // "")|kkphim|kkphim:\(.slug)|\(.poster_url // ""
+        | "\(.name // "" | gsub("[|[:cntrl:]]"; "-"))|\(.year // "")|kkphim|kkphim:\(.slug)|\(.poster_url // ""
             | if . == "" or startswith("http") then . else "https://phimimg.com/" + . end)|\(
-            .origin_name // "" | gsub("[|\n~^]"; "/"))"' <<< "$body"
+            .origin_name // "" | gsub("[|~^[:cntrl:]]"; "/"))"' <<< "$body"
 }
 
 # nguonc_list <api path> <page> [curl options] -- list rows; past the last page
@@ -208,9 +209,9 @@ nguonc_list() {
     [[ "$1" == *\?* ]] && sep='&' || sep='?'
     body=$(get "$API_NGUONC/$1${sep}page=$2" "${@:3}") || return
     jq -r '.items[]?
-        | "\(.name | gsub("[|\n]"; "-"))|\(.year // "")|nguonc|nguonc:\(.slug)|\(
+        | "\(.name // "" | gsub("[|[:cntrl:]]"; "-"))|\(.year // "")|nguonc|nguonc:\(.slug)|\(
             if (.poster_url // "") != "" then .poster_url else (.thumb_url // "") end)|\(
-            .original_name // "" | gsub("[|\n~^]"; "/"))"' <<< "$body"
+            .original_name // "" | gsub("[|~^[:cntrl:]]"; "/"))"' <<< "$body"
 }
 
 # meta <id> [curl options] -- {name, description, runtime, poster, country,
@@ -1078,7 +1079,7 @@ episode_rows() {
     local res
     res=$(meta "$1") || return 1
     jq -r --arg id "$1" 'if (.videos | length) == 0 then "Full|\($id)"
-        else .videos[] | "\((.title // "") | gsub("[|\n]"; "-"))|\(.id)" end' <<< "$res"
+        else .videos[] | "\((.title // "") | gsub("[|[:cntrl:]]"; "-"))|\(.id)" end' <<< "$res"
 }
 
 # next_episode <title id> <episode> -- the row after it; empty when it was left

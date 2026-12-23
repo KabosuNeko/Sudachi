@@ -1271,6 +1271,18 @@ test_nguonc_meta_missing_list() {
     assert_eq '[[],["Hành động"]]' "$(meta "nguonc:c" | jq -c '[.country, .genres]')" "the other groups stay" || return 1
 }
 
+test_api_names_untrusted() {
+    local out want=$'A|kkphim:a\n|kkphim:b\nC-x-]52;c;aGk=--|kkphim:c'
+    get() { echo '{"items":[{"name":"A","slug":"a"},{"name":null,"slug":"b"},{"name":"C\tx\u001b]52;c;aGk=\u0007\r","slug":"c","origin_name":"O\tP","original_name":"O\tP"}]}'; }
+    out=$(kkphim_list x 1 2>&1)
+    assert_eq "$want" "$(cut -d'|' -f1,4 <<< "$out")" "a title without a name keeps the rest; no control characters" || return 1
+    assert_eq "O/P" "$(tail -1 <<< "$out" | cut -d'|' -f6)" "original name too" || return 1
+    out=$(nguonc_list x 1 2>&1)
+    assert_eq "${want//kkphim/nguonc}" "$(cut -d'|' -f1,4 <<< "$out")" "NguonC" || return 1
+    meta() { echo '{"videos":[{"id":"kkphim:a:1","title":"1\u001b[2J\t"}]}'; }
+    assert_eq "1-[2J-|kkphim:a:1" "$(episode_rows "kkphim:a")" "episode names" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1342,6 +1354,7 @@ TESTS=(
     check_player
     nguonc_playlist_untrusted
     nguonc_meta_missing_list
+    api_names_untrusted
 )
 
 for t in "${TESTS[@]}"; do
