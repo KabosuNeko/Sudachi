@@ -1354,7 +1354,9 @@ test_download_missing_fragment() {
 
 test_download_twice() {
     local bin
-    bin=$(fake_bin yt-dlp 'echo "${@: -1}" >> "$HOME/started"; for _ in {1..80}; do [[ -e "$HOME/go" ]] && break; sleep 0.05; done')
+    # Two at once on one file leave a line in $HOME/clash.
+    bin=$(fake_bin yt-dlp 'out="${@: -1}"; mkdir "$out.busy" 2>/dev/null || { echo "$out" >> "$HOME/clash"; exit 1; }
+echo "$out" >> "$HOME/started"; for _ in {1..80}; do [[ -e "$HOME/go" ]] && break; sleep 0.05; done; touch "$out"; rmdir "$out.busy"')
     local PATH="$bin:$PATH"
     stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); }
     notify-send() { :; }
@@ -1362,10 +1364,13 @@ test_download_twice() {
     download_episode "kkphim:x:1" "X - Tập 1" "kkphim:x:2" "X - Tập 2" >/dev/null
     if download_episode "kkphim:x:1" "X - Tập 1" >/dev/null; then echo "a running episode was started again" >&2; return 1; fi
     assert_contains "$(cat "$TEST_HOME/errors")" "đang tải" "and it says why" || return 1
-    download_episode "kkphim:x:2" "X - Tập 2" "kkphim:x:3" "X - Tập 3" >/dev/null
-    assert_eq $'X - Tập 1\nX - Tập 2\nX - Tập 3' "$(cut -d'|' -f1 "$TASKS")" "a waiting one is left out, the rest is queued" || return 1
+    assert_eq 2 "$(wc -l < "$TASKS")" "nor listed twice" || return 1
+    # Episode 2 only waits: it starts here, and the first queue must not start it beside this one.
+    download_episode "kkphim:x:1" "X - Tập 1" "kkphim:x:2" "X - Tập 2" >/dev/null
+    assert_eq $'X_-_Tập_1.mp4\nX_-_Tập_2.mp4' "$(sed 's|.*/||' "$HOME/started")" "the running one is left out, the waiting one starts" || return 1
     touch "$HOME/go"; wait
-    assert_eq 3 "$(wc -l < "$HOME/started")" "each once" || return 1
+    [[ ! -e "$HOME/clash" ]] || { echo "two yt-dlp on $(cat "$HOME/clash")" >&2; return 1; }
+    while IFS='|' read -r _ _ log _; do assert_eq finished "$(download_state "$log")" "$log" || return 1; done < "$TASKS"
     download_episode "kkphim:x:1" "X - Tập 1" >/dev/null || { echo "a finished one may be asked for again" >&2; return 1; }
     wait
 }
@@ -1483,6 +1488,173 @@ test_download_removed_while_resolving() {
     assert_eq "" "$(find "$CACHE/downloads" -name '*Tập_2*')" "no files left of it" || return 1
 }
 
+test_download_own_file() {
+    local bin log
+    # The film holds the URLs written to it, one per run that did not find it finished.
+    bin=$(fake_bin yt-dlp 'out="${@: -1}"; [[ -e "$out" ]] || { cat "$out.part" 2>/dev/null; echo "$1"; } > "$out.new" && mv "$out.new" "$out"; rm -f "$out.part"')
+    local PATH="$bin:$PATH"
+    stream_url() { STREAM_URL="$1 ${VERSION_PREF:-Vietsub}"; STREAM_HEADERS=(); STREAM_LABEL="KKPhim · ${VERSION_PREF:-Vietsub}"; }
+    meta() { [[ "$1" == kkphim:b:* ]] && echo '{"year":2011}' || echo '{"year":1996}'; }
+    notify-send() { :; }
+    show_error() { :; }
+    sleep() { :; }
+    get_ep() { download_episode "$@" >/dev/null; wait; }
+    films() { ( cd "$DL" && ls ); }
+
+    get_ep "kkphim:a:full" "X - Full"
+    assert_eq "X_-_Full.mp4" "$(films)" "a free name stays as it is" || return 1
+    get_ep "kkphim:b:full" "X - Full"
+    assert_eq "kkphim:b:full Vietsub" "$(cat "$DL/X_-_Full_(2011).mp4")" "another film: its year" || return 1
+    VERSION_PREF="Lồng Tiếng" get_ep "kkphim:a:full" "X - Full"
+    assert_eq "kkphim:a:full Lồng Tiếng" "$(cat "$DL/X_-_Full_(Lồng_Tiếng).mp4")" "another version: its name" || return 1
+    assert_eq "kkphim:a:full Vietsub" "$(cat "$DL/X_-_Full.mp4")" "the first one is untouched" || return 1
+    assert_contains "$(cut -d'|' -f2 "$TASKS")" "X_-_Full_(2011).mp4" "Tải về plays the right file" || return 1
+
+    # The same again, also after the list was emptied: each finds its own file.
+    while IFS='|' read -r _ _ log _; do forget_download "$log"; done < <(cat "$TASKS")
+    get_ep "kkphim:b:full" "X - Full"
+    get_ep "kkphim:a:full" "X - Full"
+    assert_eq 3 "$(films | wc -l)" "no second copies" || return 1
+
+    # Episodes and versions of one name, waiting in one queue.
+    get_ep "kkphim:c:tap-1" "Y" "kkphim:c:tap-2" "Y" "kkphim:b:1" "Y"
+    assert_eq "kkphim:c:tap-1 Vietsub/kkphim:c:tap-2 Vietsub/kkphim:b:1 Vietsub" \
+        "$(cat "$DL/Y.mp4")/$(cat "$DL/Y_(tap-2).mp4")/$(cat "$DL/Y_(2011).mp4")" "one file each" || return 1
+    assert_eq 3 "$(cut -d'|' -f3 "$TASKS" | tail -3 | sort -u | wc -l)" "one log each" || return 1
+
+    # A deleted film gives its name back; a file nobody knows about is never taken.
+    rm "$DL/Y.mp4"
+    get_ep "kkphim:b:1" "Z" "kkphim:c:tap-3" "Y"
+    assert_eq "kkphim:c:tap-3 Vietsub" "$(cat "$DL/Y.mp4")" "name free again" || return 1
+    echo mine > "$DL/W.mp4"
+    get_ep "kkphim:a:1" "W"
+    assert_eq "mine/kkphim:a:1 Vietsub" "$(cat "$DL/W.mp4")/$(cat "$DL/W_(1996).mp4")" "unknown file kept" || return 1
+}
+
+test_download_old_rows() {
+    local bin old="$CACHE/downloads/1_X.log" other="$CACHE/downloads/1_V.log"
+    bin=$(fake_bin yt-dlp 'out="${@: -1}"; { cat "$out.part" 2>/dev/null; echo "$1"; } > "$out"; rm -f "$out.part"')
+    local PATH="$bin:$PATH"
+    stream_url() { STREAM_URL="$1"; STREAM_HEADERS=(); STREAM_LABEL="KKPhim · Vietsub"; }
+    meta() { echo '{"year":2011}'; }
+    notify-send() { :; }
+    sleep() { :; }
+    # As the last version left them: a cancelled download, and parts under another film's name.
+    mkdir -p "$CACHE/downloads"
+    echo "Bản: KKPhim · Vietsub" | tee "$old" > "$other"
+    echo 143 | tee "$old.rc" > "$other.rc"
+    echo part1 | tee "$DL/X.mp4.part" > "$DL/V.mp4.part"
+    printf '%s\n' "X|X.mp4|$old|kkphim:x:1" "V|V.mp4|$other|kkphim:v:1" > "$TASKS"
+    fzf() {
+        [[ -e "$TEST_HOME/pressed" ]] && return 130
+        touch "$TEST_HOME/pressed"; echo ctrl-r; grep '|X.mp4|'
+    }
+    view_downloads >/dev/null; wait
+    assert_eq $'part1\nkkphim:x:1' "$(cat "$DL/X.mp4")" "^R goes on from the parts of the old row" || return 1
+    download_episode "kkphim:other:1" "V" >/dev/null; wait
+    assert_eq "part1/kkphim:other:1" "$(cat "$DL/V.mp4.part")/$(cat "$DL/V_(2011).mp4")" "another film does not" || return 1
+}
+
+test_claim_file() {
+    local other
+    sleep 20 & other=$!
+    assert_eq "X.mp4" "$(claim_file "X" "kkphim:a:1" "KKPhim · Vietsub" "$other")" "first come" || return 1
+    claim_file "X" "kkphim:a:1" "KKPhim · Vietsub" "$BASHPID" >/dev/null
+    assert_eq 2 "$?" "the same content is being downloaded elsewhere" || return 1
+    assert_eq "X_(Lồng_Tiếng).mp4" "$(claim_file "X" "kkphim:a:1" "KKPhim · Lồng Tiếng" "$BASHPID")" "held before any file exists" || return 1
+    kill "$other"; wait "$other" 2>/dev/null
+    assert_eq "X.mp4" "$(claim_file "X" "kkphim:a:1" "KKPhim · Vietsub" "$BASHPID")" "a dead holder holds nothing" || return 1
+
+    # Many queues asking at the same moment.
+    command -v flock >/dev/null || return 0
+    meta() { :; }
+    local i
+    for i in {1..12}; do claim_file "Y" "kkphim:t$i:1" "V$i" "$$" > "$TEST_HOME/n$i" & done; wait
+    assert_eq 12 "$(for i in {1..12}; do cat "$TEST_HOME/n$i"; echo; done | sort -u | wc -l)" "never the same name" || return 1
+    local long
+    long=$(printf 'Chuyển Sinh Thành Đệ Thất Hoàng Tử %.0s' {1..8})
+    claim_file "$long - 01 - Full" "kkphim:l:tap-1" "V" "$$" > "$TEST_HOME/a"
+    claim_file "$long - 02 - Full" "kkphim:l:tap-2" "V" "$$" > "$TEST_HOME/b"
+    assert_contains "$(cat "$TEST_HOME/b")" "_-_Full_(tap-2).mp4" "shortened names stay apart: $(cat "$TEST_HOME/a")" || return 1
+}
+
+test_download_after_upgrade() {
+    local bin old
+    bin=$(fake_bin yt-dlp 'out="${@: -1}"; [[ -e "$out" ]] && exit; { cat "$out.part" 2>/dev/null; echo "$1"; } > "$out.new"; mv "$out.new" "$out"; rm -f "$out.part"')
+    local PATH="$bin:$PATH"
+    stream_url() { STREAM_URL="$1 ${VERSION_PREF:-Vietsub}"; STREAM_HEADERS=(); STREAM_LABEL="KKPhim · ${VERSION_PREF:-Vietsub}"; }
+    meta() { echo '{"year":2011}'; }
+    notify-send() { :; }
+    show_error() { :; }
+    sleep() { :; }
+    mkdir -p "$CACHE/downloads"
+    # old_row <n> <file> <episode id> <version> <rc> [log line] -- as the last version left it.
+    old_row() {
+        local log="$CACHE/downloads/$1_$2.log"
+        printf 'Bản: KKPhim · %s\n%s\n' "$4" "${6:-}" > "$log"
+        echo "$5" > "$log.rc"
+        echo "${2%.mp4}|$2|$log|$3" >> "$TASKS"
+    }
+
+    # An old row with the same version says nothing about files nobody knows.
+    old_row 1 O.mp4 kkphim:o:1 Vietsub 0
+    echo other | tee "$DL/B.mp4" > "$DL/C.mp4.part"
+    download_episode "kkphim:x:1" "A" "kkphim:x:2" "B" "kkphim:x:3" "C" >/dev/null; wait
+    assert_eq "other/other" "$(cat "$DL/B.mp4")/$(cat "$DL/C.mp4.part")" "unknown files kept" || return 1
+    assert_eq "kkphim:x:2 Vietsub/kkphim:x:3 Vietsub" "$(cat "$DL/B_(2011).mp4")/$(cat "$DL/C_(2011).mp4")" "in the queue too" || return 1
+
+    # Two old rows on one file: the parts are of the one that wrote them.
+    old_row 2 X.mp4 kkphim:p:1 Vietsub 1 "ERROR: HTTP Error 403"
+    old_row 3 X.mp4 kkphim:p:1 "Lồng Tiếng" 143 "[download]   3.0% of ~ 10.00MiB at 1.00MiB/s (frag 3/99)"
+    old_row 4 X.mp4 kkphim:p:1 "Thuyết Minh" 1 "ERROR: HTTP Error 403"
+    echo dubbed > "$DL/X.mp4.part"
+    download_episode "kkphim:p:1" "X" >/dev/null; wait
+    assert_eq "kkphim:p:1 Vietsub" "$(cat "$DL/X_(Vietsub).mp4")" "not resumed by another version" || return 1
+    VERSION_PREF="Lồng Tiếng" download_episode "kkphim:p:1" "X" >/dev/null; wait
+    assert_eq $'dubbed\nkkphim:p:1 Lồng Tiếng' "$(cat "$DL/X.mp4")" "but by its own" || return 1
+
+    # Taken off the list, an old download is still known.
+    old_row 5 F.mp4 kkphim:f:1 Vietsub 143 "[download]   3.0% of ~ 10.00MiB"
+    echo part > "$DL/F.mp4.part"
+    forget_download "$CACHE/downloads/5_F.mp4.log"
+    download_episode "kkphim:f:1" "F" >/dev/null; wait
+    assert_eq $'part\nkkphim:f:1 Vietsub' "$(cat "$DL/F.mp4")" "resumed after ^X" || return 1
+
+    # A queue of the last version still at work: one episode running, one waiting.
+    command sleep 20 & old=$!
+    old_row 6 R.mp4 kkphim:r:1 Vietsub 0; rm "$CACHE/downloads/6_R.mp4.log.rc"
+    proc_id "$old" > "$CACHE/downloads/6_R.mp4.log.pid"
+    echo "R2|R2.mp4|$CACHE/downloads/6_R2.mp4.log|kkphim:r:2" >> "$TASKS"
+    echo "$(proc_id "$old") queue" > "$CACHE/downloads/6_R2.mp4.log.pid"
+    if download_episode "kkphim:r:1" "R" "kkphim:r:2" "R2" >/dev/null; then
+        kill "$old"; echo "started beside the old queue" >&2; return 1
+    fi
+    kill "$old"
+    assert_eq "" "$(find "$DL" -name 'R*')" "nothing downloaded" || return 1
+}
+
+test_download_removed_while_naming() {
+    local bin long
+    bin=$(fake_bin yt-dlp 'echo "${@: -1}" >> "$HOME/started"; touch "${@: -1}"')
+    local PATH="$bin:$PATH"
+    stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); STREAM_LABEL="V"; }
+    # The user presses ^X on episode 2 while its year is being asked for.
+    meta() {
+        [[ "$1" == *:gone:* ]] && forget_download "$(awk -F'|' '$4 ~ /:gone:/ {print $3}' "$TASKS")"
+        echo '{"year":"2011\nx"}'
+    }
+    notify-send() { :; }
+    sleep() { :; }
+    echo mine | tee "$DL/B.mp4" > "$DL/C.mp4"
+    download_episode "kkphim:a:1" "A" "kkphim:gone:1" "B" "kkphim:c:1" "C" >/dev/null; wait
+    assert_eq $'A.mp4\nC_(2011).mp4' "$(sed 's|.*/||' "$HOME/started")" "not started, and a clean year" || return 1
+    assert_eq "A C" "$(cut -d'|' -f1 "$TASKS" | paste -sd' ')" "its row stays away" || return 1
+    long=$(printf 'x%.0s' {1..250})
+    echo mine > "$DL/$(download_file "$long")"
+    download_episode "kkphim:l:a-slug-of-22-letters-x" "$long" >/dev/null; wait
+    assert_eq finished "$(download_state "$(tail -1 "$TASKS" | cut -d'|' -f3)")" "log names fit too" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1564,6 +1736,11 @@ TESTS=(
     download_hole_once
     download_disk_full
     download_removed_while_resolving
+    download_own_file
+    download_old_rows
+    claim_file
+    download_after_upgrade
+    download_removed_while_naming
 )
 
 for t in "${TESTS[@]}"; do

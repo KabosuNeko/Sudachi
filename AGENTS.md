@@ -53,7 +53,7 @@ the preview window uses `noinfo` so its scroll counter does not cover the title)
 KKPhim (`https://phimapi.com`, `API_KKPHIM`) and NguonC (`https://phim.nguonc.com/api`,
 `API_NGUONC`) are asked directly. Titles are `kkphim:<slug>` / `nguonc:<slug>`, episodes add
 `:<episode slug>`. Per source: `<src>_list <api path> <page>` (list rows), `<src>_meta <slug>`
-(`{name, description, runtime, poster, country, genres, videos: [{id, title}]}`) and
+(`{name, year, description, runtime, poster, country, genres, videos: [{id, title}]}`) and
 `<src>_streams <slug> [ep]` (one line per version: `label<TAB>playlist[<TAB>header]...`;
 KKPhim's reads the answer `meta` cached, and a failed rebuild drops it so the next try asks again);
 `meta <id>` and `streams <id>` dispatch on the prefix. A title id without an episode plays the
@@ -132,7 +132,13 @@ Data flow:
   ask for a version) and the rest only when their turn comes in one background subshell
   (NguonC links expire); `download_one` runs yt-dlp per episode, so episodes download one
   after another; all are in `tasks.log` from the start ("đang chờ"; removing one there takes it
-  off the queue; an episode whose file is running or waiting is not queued again), and a later link that fails gets rc 1.
+  off the queue), and a later link that fails gets rc 1.
+  `claim_file` gives each content (episode id + version) its own file, so nothing resumes or overwrites
+  another's: the plain `download_file` name while it is free, else with `_(version)` (same episode),
+  `_(episode slug)` (same title), `_(year)`, or 8 hex digits. `$DL/.sudachi-files` keeps
+  `file|episode id|version|proc_id of the shell downloading it`; `note_files` fills in
+  older files from `tasks.log` rows and their logs, and a file with no known owner is never touched. An episode another shell
+  is downloading is refused, or dropped from the queue when its turn comes.
   A full disk ("No space left on device" in the log) also leaves parts that must not be resumed.
   yt-dlp exits 0 after "Skipping fragment": `download_one` records rc 1, and `settle_hole` renames
   the film to `..._thiếu_đoạn.mp4` and drops the parts (yt-dlp would resume behind the hole). A killed
@@ -203,5 +209,5 @@ drops finished/dead downloads with their logs, and removes the old
   under `$RUN` (`$CACHE/run/<pid>`; startup removes those of dead processes) with values baked in at creation time; helpers are embedded with
   `declare -f` (`get`, `kkphim_list`, `meta`, ...) and must stay self-contained.
 - **All UI text is Vietnamese**; English only in code comments.
-- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (71 cases,
+- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (76 cases,
   stubs via `fake_bin`). CI runs `bash -n`, `shellcheck -S warning` (both files) and the suite.
