@@ -70,7 +70,7 @@ Mở sẵn ở tập kế tiếp. <kbd>Enter</kbd> xem, <kbd>Ctrl</kbd> <kbd>Spa
 
 - **Xem tiếp**: màn hình chính là danh sách đang xem dở; thoát giữa tập thì lần sau con trỏ vẫn ở tập đó (với mpv); mpv nhớ chỗ dừng trong tập, cả KKPhim lẫn NguonC.
 - **Không quảng cáo**: playlist KKPhim được dựng lại không có đoạn quảng cáo chèn, tua vẫn đúng.
-- **Tải nền**: yt-dlp tải từng tập một (Tải về hiện cả tập đang chờ), đóng terminal vẫn tải tiếp, xong có thông báo.
+- **Tải nền**: yt-dlp tải từng tập một (Tải về hiện cả tập đang chờ), đóng terminal vẫn tải tiếp, xong có thông báo. Có đoạn không tải được thì báo lỗi, bản thiếu nằm ở file `..._thiếu_đoạn.mp4`.
 - **Preview**: poster ngay trong terminal (chafa, Kitty/Sixel), năm, quốc gia, thời lượng, thể loại, nội dung.
 - **Báo tập mới**: mỗi ngày kiểm tra ngầm phim trong Yêu thích một lần, có tập mới thì báo ở màn hình chính.
 - **Tự phát tập kế**: bật trong Cài đặt; xem hết tập thì mở luôn tập sau, thoát mpv là dừng (chỉ với mpv).

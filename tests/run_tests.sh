@@ -1307,6 +1307,24 @@ test_connection_lost() {
     assert_eq 1 "$(wc -l < "$HOME/played")" "and the next episode does not start" || return 1
 }
 
+test_download_missing_fragment() {
+    local bin log
+    bin=$(fake_bin yt-dlp 'echo video > "${@: -1}"; [[ -e "$HOME/ok" ]] || echo "[download] fragment not found; Skipping fragment 8 ..."')
+    local PATH="$bin:$PATH"
+    stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); }
+    notify-send() { echo "$*" >> "$TEST_HOME/notices"; }
+    sleep() { :; }
+    download_episode "kkphim:x:1" "X - Tập 1" >/dev/null; wait
+    log=$(cut -d'|' -f3 "$TASKS")
+    assert_eq failed "$(download_state "$log")" "a film with a hole is not finished" || return 1
+    assert_contains "$(cat "$TEST_HOME/notices")" "Lỗi khi tải: X - Tập 1" "and says so" || return 1
+    assert_eq "X_-_Tập_1_thiếu_đoạn.mp4" "$(ls "$DL")" "kept aside, so yt-dlp does not take it for the whole file" || return 1
+    touch "$HOME/ok"
+    download_episode "kkphim:x:1" "X - Tập 1" >/dev/null; wait
+    assert_eq finished "$(download_state "$(tail -1 "$TASKS" | cut -d'|' -f3)")" "a retry gets it all" || return 1
+    [[ -e "$DL/X_-_Tập_1.mp4" ]] || { echo "whole file missing" >&2; return 1; }
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1381,6 +1399,7 @@ TESTS=(
     api_names_untrusted
     kkphim_playlist_locale
     connection_lost
+    download_missing_fragment
 )
 
 for t in "${TESTS[@]}"; do
