@@ -1465,6 +1465,24 @@ test_download_disk_full() {
     assert_eq "" "$(cat "$HOME/parts")" "the retry starts over" || return 1
 }
 
+test_download_removed_while_resolving() {
+    local bin
+    bin=$(fake_bin yt-dlp 'echo "${@: -1}" >> "$HOME/started"')
+    local PATH="$bin:$PATH"
+    # The user presses ^X on episode 2 while its link is being asked for.
+    stream_url() {
+        STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=()
+        [[ "$1" != *:2 ]] || forget_download "$(awk -F'|' '$4 == "kkphim:x:2" {print $3}' "$TASKS")"
+    }
+    nguonc_proxy_stop() { echo stop >> "$HOME/stops"; }
+    notify-send() { :; }
+    sleep() { :; }
+    download_episode "kkphim:x:1" "X - Tập 1" "kkphim:x:2" "X - Tập 2" "kkphim:x:3" "X - Tập 3" >/dev/null; wait
+    assert_eq $'X_-_Tập_1.mp4\nX_-_Tập_3.mp4' "$(sed 's|.*/||' "$HOME/started")" "not downloaded behind the list" || return 1
+    assert_eq 3 "$(wc -l < "$HOME/stops")" "its proxy is stopped too" || return 1
+    assert_eq "" "$(find "$CACHE/downloads" -name '*Tập_2*')" "no files left of it" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1545,6 +1563,7 @@ TESTS=(
     nguonc_proxy_orphan
     download_hole_once
     download_disk_full
+    download_removed_while_resolving
 )
 
 for t in "${TESTS[@]}"; do

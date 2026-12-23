@@ -761,10 +761,12 @@ download_episode() {
             rewrite_rows "$TASKS" 3 "${logs[i]}" "$(sanitize_field "${items[i + 1]}")|$file|${logs[i]}|${items[i]}"
         done
         for ((i = 0; i < ${#items[@]}; i += 2)); do
-            # Removed from the list while it waited.
-            [[ -f "${logs[i]}.pid" ]] || continue
             ok=1
-            (( i == 0 )) || stream_url "${items[i]}" >/dev/null 2>&1 || ok=""
+            if (( i > 0 )) && [[ -f "${logs[i]}.pid" ]]; then
+                stream_url "${items[i]}" >/dev/null 2>&1 || ok=""
+            fi
+            # Removed from the list while it waited or its link was asked for.
+            [[ -f "${logs[i]}.pid" ]] || { nguonc_proxy_stop; continue; }
             download_one "${items[i + 1]}" "$ok" "${logs[i]}"
         done
     ) &
