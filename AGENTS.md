@@ -131,7 +131,7 @@ Data flow:
   ask for a version) and the rest only when their turn comes in one background subshell
   (NguonC links expire); `download_one` runs yt-dlp per episode, so episodes download one
   after another; all are in `tasks.log` from the start ("đang chờ"; removing one there takes it
-  off the queue), and a later link that fails gets rc 1.
+  off the queue; an episode whose file is running or waiting is not queued again), and a later link that fails gets rc 1.
   yt-dlp exits 0 after "Skipping fragment": `download_one` records rc 1 and renames the film to
   `..._thiếu_đoạn.mp4`. Do NOT use `--abort-on-unavailable-fragments`: with `-N` a worker closes
   the file while another fragment is written, and resuming loses it (seen with yt-dlp 2026.12.12)
@@ -199,5 +199,5 @@ drops finished/dead downloads with their logs, and removes the old
   under `$RUN` (`$CACHE/run/<pid>`; startup removes those of dead processes) with values baked in at creation time; helpers are embedded with
   `declare -f` (`get`, `kkphim_list`, `meta`, ...) and must stay self-contained.
 - **All UI text is Vietnamese**; English only in code comments.
-- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (65 cases,
+- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (66 cases,
   stubs via `fake_bin`). CI runs `bash -n`, `shellcheck -S warning` (both files) and the suite.

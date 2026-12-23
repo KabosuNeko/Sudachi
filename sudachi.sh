@@ -697,17 +697,32 @@ forget_download() {
     rewrite_rows "$TASKS" 3 "$1" && rm -f "$1" "$1.rc" "$1.pid"
 }
 
+# download_busy <file> -- whether a download saved under this name is running or waiting.
+download_busy() {
+    local file log
+    [[ -s "$TASKS" ]] && while IFS='|' read -r _ file log _; do
+        [[ "$file" == "$1" && "$(download_state "$log")" == @(running|waiting) ]] && return 0
+    done < "$TASKS"
+    return 1
+}
+
 # download_episode <url> <title> [<url> <title>]... -- download in the background,
 # one episode after another. The first link is resolved here (it may ask for a
 # version); later ones only when their turn comes, since NguonC links expire in
 # minutes.
 download_episode() {
-    local -a items=("$@")
+    local -a items=()
     if ! command -v yt-dlp >/dev/null 2>&1; then
         show_error "Thiếu yt-dlp để tải phim"
         return 1
     fi
-    stream_url "$1" || { show_error "Không lấy được link tải"; return 1; }
+    while (( $# )); do
+        # Two yt-dlp on one file take each other's fragments, and both fail.
+        download_busy "$(download_file "$2")" || items+=("$1" "$2")
+        shift 2
+    done
+    (( ${#items[@]} )) || { show_error "Tập này đang tải hoặc đang chờ"; return 1; }
+    stream_url "${items[0]}" || { show_error "Không lấy được link tải"; return 1; }
     mkdir -p "$CACHE/downloads"
     (
         # Closing the terminal must not kill the downloads; yt-dlp inherits this.
@@ -734,9 +749,9 @@ download_episode() {
     # The downloads own the NguonC proxy now; this shell must not stop it.
     NGUONC_PROXY_PID=""
 
-    command -v notify-send >/dev/null 2>&1 && notify-send "Sudachi" "⬇ Đang tải: $2"
+    command -v notify-send >/dev/null 2>&1 && notify-send "Sudachi" "⬇ Đang tải: ${items[1]}"
     # Titles come from the API: print them with %s so "\033" or "\c" stay text.
-    printf "${C_G}  Đang tải: %s${C_R}\n" "$2"
+    printf "${C_G}  Đang tải: %s${C_R}\n" "${items[1]}"
     (( ${#items[@]} > 2 )) && printf "${C_G}  và %d tập nữa, lần lượt từng tập${C_R}\n" $(( ${#items[@]} / 2 - 1 ))
     printf "${C_C}  Lưu tại: %s${C_R}\n" "$DL"
     sleep 1

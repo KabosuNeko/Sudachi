@@ -1325,6 +1325,24 @@ test_download_missing_fragment() {
     [[ -e "$DL/X_-_Tập_1.mp4" ]] || { echo "whole file missing" >&2; return 1; }
 }
 
+test_download_twice() {
+    local bin
+    bin=$(fake_bin yt-dlp 'echo "${@: -1}" >> "$HOME/started"; for _ in {1..80}; do [[ -e "$HOME/go" ]] && break; sleep 0.05; done')
+    local PATH="$bin:$PATH"
+    stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); }
+    notify-send() { :; }
+    show_error() { echo "$1" >> "$TEST_HOME/errors"; }
+    download_episode "kkphim:x:1" "X - Tập 1" "kkphim:x:2" "X - Tập 2" >/dev/null
+    if download_episode "kkphim:x:1" "X - Tập 1" >/dev/null; then echo "a running episode was started again" >&2; return 1; fi
+    assert_contains "$(cat "$TEST_HOME/errors")" "đang tải" "and it says why" || return 1
+    download_episode "kkphim:x:2" "X - Tập 2" "kkphim:x:3" "X - Tập 3" >/dev/null
+    assert_eq $'X - Tập 1\nX - Tập 2\nX - Tập 3' "$(cut -d'|' -f1 "$TASKS")" "a waiting one is left out, the rest is queued" || return 1
+    touch "$HOME/go"; wait
+    assert_eq 3 "$(wc -l < "$HOME/started")" "each once" || return 1
+    download_episode "kkphim:x:1" "X - Tập 1" >/dev/null || { echo "a finished one may be asked for again" >&2; return 1; }
+    wait
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1400,6 +1418,7 @@ TESTS=(
     kkphim_playlist_locale
     connection_lost
     download_missing_fragment
+    download_twice
 )
 
 for t in "${TESTS[@]}"; do
