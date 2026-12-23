@@ -1447,6 +1447,24 @@ test_download_hole_once() {
     [[ -e "$out" ]] || { echo "^X on a finished row moved the film" >&2; return 1; }
 }
 
+test_download_disk_full() {
+    local bin log
+    bin=$(fake_bin yt-dlp 'out="${@: -1}"; ls "$out".* > "$HOME/parts" 2>/dev/null; touch "$out.part" "$out.ytdl"
+[[ -e "$HOME/ok" ]] || { echo "ERROR: Unable to download video: [Errno 28] No space left on device"; exit 1; }')
+    local PATH="$bin:$PATH"
+    stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); }
+    notify-send() { :; }
+    sleep() { :; }
+    download_episode "kkphim:x:1" "X" >/dev/null; wait
+    log=$(cut -d'|' -f3 "$TASKS")
+    assert_eq failed "$(download_state "$log")" "failed" || return 1
+    # yt-dlp counted the fragment it could not write: resuming would leave it out.
+    assert_eq "" "$(find "$DL" -name 'X.mp4*')" "half-written parts are dropped" || return 1
+    touch "$HOME/ok"
+    download_episode "kkphim:x:1" "X" >/dev/null; wait
+    assert_eq "" "$(cat "$HOME/parts")" "the retry starts over" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1526,6 +1544,7 @@ TESTS=(
     download_long_name
     nguonc_proxy_orphan
     download_hole_once
+    download_disk_full
 )
 
 for t in "${TESTS[@]}"; do
