@@ -772,6 +772,14 @@ download_one() {
         proc_id $! > "$log_file.pid"
         wait $!
         rc=$?
+        # yt-dlp skips a fragment it cannot get and still exits 0. The film moves aside,
+        # else a retry would find it "already downloaded". Not --abort-on-unavailable-fragments:
+        # with -N it loses fragments when it resumes.
+        if (( rc == 0 )) && grep -q 'Skipping fragment' "$log_file"; then
+            rc=1
+            mv -f "$out" "${out%.mp4}_thiếu_đoạn.mp4"
+            echo "Có đoạn không tải được, bản thiếu lưu ở ${out%.mp4}_thiếu_đoạn.mp4. ^R để tải lại." >> "$log_file"
+        fi
     else
         echo "Không lấy được link tải" > "$log_file"
         rc=1
