@@ -121,7 +121,7 @@ Rồi gõ `sudachi`. Thiếu gói nào Sudachi sẽ báo kèm lệnh cài.
 sudo pacman -Syu sudachi-git
 ```
 
-Cài kiểu này thì cập nhật bằng `pacman -Syu`, không dùng `sudachi -u`. Đừng cài gói `sudachi` trên AUR: đó là chương trình khác.
+Cài kiểu này thì cập nhật bằng `pacman -Syu`: `sudachi -u` không ghi đè file của gói, và màn hình chính không nhắc bản mới. Đừng cài gói `sudachi` trên AUR: đó là chương trình khác.
 
 > [!TIP]
 > Cập nhật: `sudachi -u` (màn hình chính báo khi có bản mới). Gỡ: `rm ~/.local/bin/sudachi` (dữ liệu ở `~/.config/sudachi` và `~/.cache/sudachi`).

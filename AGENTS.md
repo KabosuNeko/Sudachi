@@ -23,6 +23,8 @@ CLI options:
   `check_update` compares main's file with the running one at most once a day, in the
   background, and writes `new`/`ok` to `$CACHE/update-check`; home adds "có bản mới:
   sudachi -u" to its header on the next start. It never replaces the file itself.
+  A file that pacman, dpkg or rpm owns (`packaged_by`) gets neither: `-u` refuses, also as root, and
+  there is no hint.
 - `-h, --help` — show CLI help
 
 No build step. Validate: `bash -n sudachi.sh`, `shellcheck -S warning sudachi.sh tests/run_tests.sh`, `bash tests/run_tests.sh`.
@@ -209,5 +211,5 @@ drops finished/dead downloads with their logs, and removes the old
   under `$RUN` (`$CACHE/run/<pid>`; startup removes those of dead processes) with values baked in at creation time; helpers are embedded with
   `declare -f` (`get`, `kkphim_list`, `meta`, ...) and must stay self-contained.
 - **All UI text is Vietnamese**; English only in code comments.
-- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (76 cases,
+- **Single branch (`main`)**, single contributor. Tests: `bash tests/run_tests.sh` (77 cases,
   stubs via `fake_bin`). CI runs `bash -n`, `shellcheck -S warning` (both files) and the suite.
