@@ -1295,6 +1295,18 @@ test_kkphim_playlist_locale() {
     assert_contains "$(cat "$CACHE"/playlists/*.edl)" "length=3.840" "part length" || return 1
 }
 
+test_connection_lost() {
+    local bin
+    meta() { echo '{"videos":[{"id":"kkphim:x:1","title":"1"},{"id":"kkphim:x:2","title":"2"}]}'; }
+    stream_url() { STREAM_URL="https://cdn.test/p.m3u8"; STREAM_HEADERS=(); }
+    # mpv skips the segments it cannot get and reports a normal end.
+    bin=$(fake_bin mpv 'echo "$1" >> "$HOME/played"; printf "POS 39.558056\nExiting... (End of file)\n"')
+    AUTO_NEXT=1
+    PATH="$bin:$PATH" play_episode "kkphim:x" "X" "1" "kkphim:x:1" >/dev/null || return 1
+    assert_eq "kkphim:x|1|39" "$(cat "$PROGRESS")" "left unfinished, not watched" || return 1
+    assert_eq 1 "$(wc -l < "$HOME/played")" "and the next episode does not start" || return 1
+}
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -1368,6 +1380,7 @@ TESTS=(
     nguonc_meta_missing_list
     api_names_untrusted
     kkphim_playlist_locale
+    connection_lost
 )
 
 for t in "${TESTS[@]}"; do
