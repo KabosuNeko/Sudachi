@@ -886,10 +886,9 @@ download_file() {
 }
 
 # settle_hole <log> <film> -- when yt-dlp skipped a fragment, or counted one that the
-# full disk did not take: 1 if it did not. Its parts
-# go, since it would resume behind the hole and report success, and a film already
-# renamed moves aside, else a retry finds it "already downloaded". The log is marked, so
-# it is held against a run only once.
+# full disk did not take; 1 if neither. The parts go, since yt-dlp would resume behind the
+# hole and report success, and a film already renamed moves aside, else a retry finds it
+# "already downloaded". The log is marked, so it is held against a run only once.
 settle_hole() {
     local holed="${2%.mp4}_thiếu_đoạn.mp4"
     grep -qE 'Skipping fragment|No space left on device|Disk quota exceeded' "$1" 2>/dev/null || return 1
