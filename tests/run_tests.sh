@@ -870,6 +870,21 @@ test_check_player() {
     assert_eq 1 "$?" "exit 1 when no player" || return 1
 }
 
+test_select_player() {
+    local bin both="$TEST_HOME/both"
+    bin=$(fake_bin mpv ':')
+    mkdir -p "$both"; cp "$bin/mpv" "$both/mpv"; cp "$bin/mpv" "$both/vlc"
+    fzf() { local l; : > "$TEST_HOME/menu"; while IFS= read -r l; do printf '%s\n' "$l" >> "$TEST_HOME/menu"; done; return 130; }
+    ( PATH="$bin"; select_player )
+    assert_eq "mpv (đang dùng)|mpv" "$(sed 's/^$/EMPTY/' "$TEST_HOME/menu")" "one player: one row" || return 1
+    ( PATH="$both"; select_player )
+    assert_eq $'mpv (đang dùng)|mpv\nvlc|vlc' "$(cat "$TEST_HOME/menu")" "both" || return 1
+    fzf() { tail -1; }
+    vlc_plays_hls() { :; }
+    ( PATH="$both:$PATH"; select_player )
+    assert_eq "PLAYER_DEFAULT=vlc" "$(cat "$CONFIG_FILE")" "the pick is saved" || return 1
+}
+
 test_temp_files() {
     local s bin lib_copy="$TEST_HOME/lib.sh"
     s=$(create_search_script) || return 1
@@ -1723,6 +1738,7 @@ TESTS=(
     download_queue_waiting
     vlc_plugin_check
     vlc_notice
+    select_player
     watch_episode_list
     watch_episode_records_after_play
     browse_catalog

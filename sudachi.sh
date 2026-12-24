@@ -1582,14 +1582,14 @@ favorites() {
 }
 
 select_player() {
-    local mpv_mark="" vlc_mark="" menu="" chon
-    [[ "$PLAYER_DEFAULT" == "mpv" ]] && mpv_mark=" (đang dùng)"
-    [[ "$PLAYER_DEFAULT" == "vlc" ]] && vlc_mark=" (đang dùng)"
-    command -v mpv &>/dev/null && menu+="mpv${mpv_mark}|mpv\n"
-    command -v vlc &>/dev/null && menu+="vlc${vlc_mark}|vlc"
+    local p mark menu="" chon
+    for p in mpv vlc; do
+        [[ "$PLAYER_DEFAULT" == "$p" ]] && mark=" (đang dùng)" || mark=""
+        command -v "$p" &>/dev/null && menu+="$p$mark|$p"$'\n'
+    done
     [[ -z "$menu" ]] && { show_error "Không có trình phát"; return; }
 
-    chon=$(echo -e "$menu" | fzf "${FZF_OPTS[@]}" \
+    chon=$(printf '%s' "$menu" | fzf "${FZF_OPTS[@]}" \
         --delimiter='|' --with-nth='{1}' --prompt="Trình phát > ")
     [[ -z "$chon" ]] && return
 
