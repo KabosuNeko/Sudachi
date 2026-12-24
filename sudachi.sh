@@ -1446,11 +1446,14 @@ tmp=\$(mktemp -d "$RUN/q.XXXXXX") || exit 0
 trap 'rm -rf "\$tmp"' EXIT
 
 # Both sources in parallel; one title on both becomes one row. A <source>.rc file
-# says that source is done. Everything is redirected: fzf waits for whoever holds
-# its pipe, and a late source goes on alone to fill the cache.
+# says that source is done, and a line on fd 3 wakes the wait below. Everything is
+# redirected: fzf waits for whoever holds its pipe, and a late source goes on alone
+# to fill the cache.
+mkfifo "\$tmp/done" && exec 3<>"\$tmp/done"
 {
     kkphim_list "v1/api/tim-kiem?keyword=\$q&limit=64" 1 --max-time 6 --retry 0 > "\$tmp/k"
     echo \$? > "\$tmp/k.rc"
+    echo >&3
 } >/dev/null 2>&1 &
 {
     # NguonC answers 10 titles a page: ask for three.
@@ -1462,15 +1465,16 @@ trap 'rm -rf "\$tmp"' EXIT
     rc=\$?
     wait
     echo \$rc > "\$tmp/n.rc"
+    echo >&3
 } >/dev/null 2>&1 &
 
 # Once one source has rows to show, the other gets two more seconds.
-wait -n
-for ((i = 0; i < 20; i++)); do
-    [[ -e "\$tmp/k.rc" && -e "\$tmp/n.rc" ]] && break
-    [[ ( -e "\$tmp/k.rc" && -s "\$tmp/k" ) || ( -e "\$tmp/n.rc" && -s "\$tmp/n1" ) ]] || { wait; break; }
-    sleep 0.1
-done
+read -r -u 3
+if [[ ( ! -e "\$tmp/n.rc" && -s "\$tmp/k" ) || ( ! -e "\$tmp/k.rc" && -s "\$tmp/n1" ) ]]; then
+    read -r -t 2 -u 3
+else
+    wait
+fi
 
 # home shows the notice under its keys: an empty list may also mean no network.
 rows=()
