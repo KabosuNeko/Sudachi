@@ -107,7 +107,7 @@ FZF_OPTS=(
 
 
 # ver_ge <min> <version>
-ver_ge() { [[ "$(printf '%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
+ver_ge() { printf '%s\n' "$1" "$2" | sort -VC; }
 
 check_dependencies() {
     local missing=()
@@ -872,7 +872,7 @@ download_episode() {
 # not the episode.
 download_file() {
     local name ep
-    name=$(printf '%s' "$1" | sed 's|[/\\:*?"<>|]| - |g' | tr -s ' ' | sed 's/^ *//;s/ *$//' | tr ' ' '_')
+    name=$(printf '%s' "$1" | sed -E 's#[/\\:*?"<>|]# - #g; s/ +/ /g; s/^ //; s/ $//; s/ /_/g')
     local LC_ALL=C  # lengths in bytes
     if (( ${#name} > 200 )); then
         ep="_-_${name##*_-_}"
