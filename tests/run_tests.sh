@@ -35,10 +35,12 @@ run_test() {
     local home="$TESTS_TMP/home-$name"
     local out rc
     # -c so the test body (defined in the parent) is available after sourcing.
+    # "sleep 1" is the pause after a message: tests skip it.
     out=$(export HOME="$home" TEST_HOME="$home"; unset XDG_CACHE_HOME; \
           mkdir -p "$home"; \
           source "$LIB" 2>&1; \
           PREVIEW=$(create_preview_script); export PREVIEW; \
+          sleep() { [[ "$1" == 1 ]] || command sleep "$1"; }; \
           "test_$name" 2>&1)
     rc=$?
     if [[ $rc -eq 0 ]]; then
@@ -82,6 +84,18 @@ fake_bin() {
     chmod +x "$dir/$1"
     printf '%s' "$dir"
 }
+
+# wait_until <command> -- until it succeeds, 5 seconds at most.
+wait_until() {
+    for _ in {1..100}; do "$@" && return; sleep 0.05; done
+    return 1
+}
+
+# listed <n> -- that many downloads in Tải về; the queue writes them in the background.
+listed() { [[ "$(wc -l < "$TASKS")" == "$1" ]]; }
+
+# state_is <state> <download log>
+state_is() { [[ "$(download_state "$2")" == "$1" ]]; }
 
 test_sanitize_field() {
     assert_eq "a b" "$(sanitize_field $'a\nb')" "newline to space" || return 1
@@ -490,7 +504,6 @@ test_download_episode() {
     bin=$(fake_bin yt-dlp "printf '%s\n' \"\$@\" > '$args'")
     resolve_stream() { STREAM_URL="https://cdn.test/p.m3u8"; STREAM_HEADERS=("Referer: https://embed.test/"); }
     kkphim_playlist() { return 1; }
-    sleep() { :; }
     local shown
     shown=$(PATH="$bin:$PATH" download_episode "kkphim:x:1" 'Frieren: Pháp Sư (Phần 2) - Tập 01 \c end')
     wait
@@ -509,7 +522,6 @@ test_download_queue() {
         [[ "$1" == *bad* ]] && return 1
         STREAM_URL="https://cdn.test/${1##*:}"; STREAM_HEADERS=()
     }
-    sleep() { :; }
     PATH="$bin:$PATH" download_episode "kkphim:p:a" "P - Tập 1" "kkphim:p:bad" "P - Tập 2" "kkphim:p:c" "P - Tập 3" >/dev/null
     wait
     assert_eq $'https://cdn.test/a\nhttps://cdn.test/c' "$(cat "$args")" "episodes downloaded in order, each with its own link" || return 1
@@ -524,7 +536,6 @@ test_download_local_playlist() {
     bin=$(fake_bin yt-dlp "printf '%s\n' \"\$@\" > '$args'")
     resolve_stream() { STREAM_URL="$CACHE/playlists/kkphim-x.m3u8"; STREAM_HEADERS=(); }
     kkphim_playlist() { return 1; }
-    sleep() { :; }
     PATH="$bin:$PATH" download_episode "kkphim:x:1" "Phim" >/dev/null
     wait
     assert_eq "file://$CACHE/playlists/kkphim-x.m3u8" "$(head -1 "$args")" "local playlist as file URL" || return 1
@@ -831,7 +842,6 @@ test_clear_cache() {
     printf '0\n' > "$done_log.rc"
     : > "$live_log"
     printf '%s\n' "Xong|done.mp4|$done_log" "Đang|live.mp4|$live_log" > "$CACHE/downloads/tasks.log"
-    sleep() { :; }
     clear_cache >/dev/null
     [[ ! -e "$CACHE/api.json" && ! -e "$CACHE/desc" ]] || { echo "cache left" >&2; return 1; }
     [[ ! -e "$CONF/cache" ]] || { echo "old cache dir under config left" >&2; return 1; }
@@ -902,7 +912,7 @@ test_temp_files() {
     [[ ! -e "$RUN" ]] || { echo "cleanup left the run directory" >&2; return 1; }
 
     # Next start: a dead process's directory goes, an open window's stays.
-    sleep 30 & local alive=$!
+    command sleep 30 & local alive=$!
     mkdir -p "$CACHE/run/$alive" "$CACHE/run/4194999"
     : > "$CACHE/preview.old.sh"; touch -d "3 days ago" "$CACHE/preview.old.sh"
     cp "$LIB" "$lib_copy"
@@ -1136,10 +1146,12 @@ test_manage_downloads() {
         [[ -n "$k" ]] && { echo "$k"; head -1 | tee -a "$TEST_HOME/rows"; }
     }
     download_episode "kkphim:x:1" "100% X - Tập 1" >/dev/null
+    wait_until listed 1
     log=$(head -1 "$TASKS" | cut -d'|' -f3)
-    for _ in {1..20}; do [[ "$(download_state "$log")" == running ]] && break; sleep 0.1; done
+    wait_until state_is running "$log"
     log=$(cut -d'|' -f3 "$TASKS")
     assert_eq "100% X - Tập 1|100%_X_-_Tập_1.mp4|$log|kkphim:x:1" "$(cat "$TASKS")" "row" || return 1
+    wait_until grep -qs '/100%%_X' "$TEST_HOME/dl-args"
     assert_contains "$(tail -1 "$TEST_HOME/dl-args")" "/100%%_X_-_Tập_1.mp4" "% escaped in the output template" || return 1
     assert_eq running "$(download_state "$log")" "alive" || return 1
 
@@ -1150,7 +1162,6 @@ test_manage_downloads() {
     if grep -q "Lỗi" "$TEST_HOME/notices"; then echo "a cancel is not an error" >&2; return 1; fi
 
     fake_bin yt-dlp 'exit 0' >/dev/null
-    sleep 1
     echo ctrl-r > "$TEST_HOME/keys"
     view_downloads
     wait
@@ -1179,16 +1190,15 @@ test_download_queue_waiting() {
     stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); }
     notify-send() { :; }
     download_episode "kkphim:x:1" "X - Tập 1" "kkphim:x:2" "X - Tập 2" "kkphim:x:3" "X - Tập 3" >/dev/null
-    assert_eq 3 "$(wc -l < "$TASKS")" "the whole queue is listed at once" || return 1
+    wait_until listed 3 || { echo "the whole queue must be listed at once" >&2; touch "$HOME/go"; return 1; }
     { read -r a; read -r b; read -r c; } < <(cut -d'|' -f3 "$TASKS")
+    wait_until state_is running "$a"
     assert_eq "running waiting waiting" "$(download_state "$a") $(download_state "$b") $(download_state "$c")" "states" || return 1
     if cancel_download "$b"; then echo "a waiting row has no yt-dlp to kill: that pid is the queue" >&2; return 1; fi
 
     forget_download "$b"
-    sleep() { :; }
     clear_cache >/dev/null
     assert_eq 2 "$(wc -l < "$TASKS")" "Xóa cache keeps running and waiting ones" || return 1
-    unset -f sleep
     touch "$HOME/go"
     wait
     assert_eq $'X_-_Tập_1.mp4\nX_-_Tập_3.mp4' "$(sed 's|.*/||' "$HOME/started")" "a removed one is skipped" || return 1
@@ -1226,7 +1236,6 @@ if [[ "$1" == *"$(cat "$HOME/quit-at")"* ]]; then printf "POS 95\nExiting... (Qu
 }
 
 test_new_episodes() {
-    sleep() { :; }
     show_error() { :; }
     fzf() { printf '%s\n' "$@" > "$TEST_HOME/args"; cat > "$TEST_HOME/rows"; return 130; }
     meta() {
@@ -1334,7 +1343,6 @@ test_download_missing_fragment() {
     local PATH="$bin:$PATH"
     stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); }
     notify-send() { echo "$*" >> "$TEST_HOME/notices"; }
-    sleep() { :; }
     download_episode "kkphim:x:1" "X - Tập 1" >/dev/null; wait
     log=$(cut -d'|' -f3 "$TASKS")
     assert_eq failed "$(download_state "$log")" "a film with a hole is not finished" || return 1
@@ -1376,12 +1384,15 @@ echo "$out" >> "$HOME/started"; for _ in {1..80}; do [[ -e "$HOME/go" ]] && brea
     stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); }
     notify-send() { :; }
     show_error() { echo "$1" >> "$TEST_HOME/errors"; }
+    started() { [[ "$(wc -l < "$HOME/started")" == "$1" ]]; } 2>/dev/null
     download_episode "kkphim:x:1" "X - Tập 1" "kkphim:x:2" "X - Tập 2" >/dev/null
+    wait_until started 1
     if download_episode "kkphim:x:1" "X - Tập 1" >/dev/null; then echo "a running episode was started again" >&2; return 1; fi
     assert_contains "$(cat "$TEST_HOME/errors")" "đang tải" "and it says why" || return 1
     assert_eq 2 "$(wc -l < "$TASKS")" "nor listed twice" || return 1
     # Episode 2 only waits: it starts here, and the first queue must not start it beside this one.
     download_episode "kkphim:x:1" "X - Tập 1" "kkphim:x:2" "X - Tập 2" >/dev/null
+    wait_until started 2
     assert_eq $'X_-_Tập_1.mp4\nX_-_Tập_2.mp4' "$(sed 's|.*/||' "$HOME/started")" "the running one is left out, the waiting one starts" || return 1
     touch "$HOME/go"; wait
     [[ ! -e "$HOME/clash" ]] || { echo "two yt-dlp on $(cat "$HOME/clash")" >&2; return 1; }
@@ -1411,14 +1422,14 @@ test_download_long_name() {
 test_nguonc_proxy_orphan() {
     command -v python3 >/dev/null || return 0
     local pid
-    gone() { for _ in {1..30}; do kill -0 "$1" 2>/dev/null || return 0; sleep 0.1; done; return 1; }
+    dead() { ! kill -0 "$1" 2>/dev/null; }
     start='source "$0"; STREAM_URL=https://cdn.test/a.m3u8; STREAM_HEADERS=(); nguonc_proxy_start || exit; echo "$NGUONC_PROXY_PID" > "$HOME/pid"'
 
     # Killed (not closed) while playing: no trap runs, and the proxy ignores SIGHUP.
     bash -c "$start"'; kill -KILL $$' "$LIB" >/dev/null 2>&1
     pid=$(cat "$HOME/pid")
     [[ -n "$pid" ]] || { echo "proxy did not start" >&2; return 1; }
-    gone "$pid" || { kill "$pid"; echo "proxy outlived its killed owner" >&2; return 1; }
+    wait_until dead "$pid" || { kill "$pid"; echo "proxy outlived its killed owner" >&2; return 1; }
 
     # Handed to a download: lives on without the window, and ends with the download.
     bash -c "$start"'; ( for _ in {1..80}; do [[ -e "$HOME/go" ]] && break; sleep 0.05; done ) & nguonc_proxy_release; kill -KILL $$' "$LIB" >/dev/null 2>&1
@@ -1426,7 +1437,7 @@ test_nguonc_proxy_orphan() {
     sleep 0.5
     kill -0 "$pid" 2>/dev/null || { echo "the download lost its proxy" >&2; return 1; }
     touch "$HOME/go"
-    gone "$pid" || { kill "$pid"; echo "proxy outlived the download" >&2; return 1; }
+    wait_until dead "$pid" || { kill "$pid"; echo "proxy outlived the download" >&2; return 1; }
 }
 
 test_download_hole_once() {
@@ -1437,7 +1448,6 @@ test_download_hole_once() {
     local PATH="$bin:$PATH"
     stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); }
     notify-send() { :; }
-    sleep() { :; }
     run() { echo "$1" > "$HOME/do"; download_episode "kkphim:x:1" "X - Tập 1" >/dev/null; wait; log=$(tail -1 "$TASKS" | cut -d'|' -f3); }
     local skip='echo "[download] fragment not found; Skipping fragment 8 ..."; '
 
@@ -1447,9 +1457,7 @@ test_download_hole_once() {
     [[ ! -e "$out" && -e "${out%.mp4}_thiếu_đoạn.mp4" ]] || { echo "a holed film kept the name of a whole one" >&2; return 1; }
 
     # That row stays listed: it must not cost a later run its good parts.
-    command sleep 1.1
     run 'touch "$out.part" "$out.ytdl"; exit 143'
-    command sleep 1.1
     run 'exit 143'
     assert_eq 2 "$(wc -l < "$HOME/parts")" "good parts are resumed" || return 1
 
@@ -1474,7 +1482,6 @@ test_download_disk_full() {
     local PATH="$bin:$PATH"
     stream_url() { STREAM_URL="https://cdn.test/a"; STREAM_HEADERS=(); }
     notify-send() { :; }
-    sleep() { :; }
     download_episode "kkphim:x:1" "X" >/dev/null; wait
     log=$(cut -d'|' -f3 "$TASKS")
     assert_eq failed "$(download_state "$log")" "failed" || return 1
@@ -1496,7 +1503,6 @@ test_download_removed_while_resolving() {
     }
     nguonc_proxy_stop() { echo stop >> "$HOME/stops"; }
     notify-send() { :; }
-    sleep() { :; }
     download_episode "kkphim:x:1" "X - Tập 1" "kkphim:x:2" "X - Tập 2" "kkphim:x:3" "X - Tập 3" >/dev/null; wait
     assert_eq $'X_-_Tập_1.mp4\nX_-_Tập_3.mp4' "$(sed 's|.*/||' "$HOME/started")" "not downloaded behind the list" || return 1
     assert_eq 3 "$(wc -l < "$HOME/stops")" "its proxy is stopped too" || return 1
@@ -1512,7 +1518,6 @@ test_download_own_file() {
     meta() { [[ "$1" == kkphim:b:* ]] && echo '{"year":2011}' || echo '{"year":1996}'; }
     notify-send() { :; }
     show_error() { :; }
-    sleep() { :; }
     get_ep() { download_episode "$@" >/dev/null; wait; }
     films() { ( cd "$DL" && ls ); }
 
@@ -1553,7 +1558,6 @@ test_download_old_rows() {
     stream_url() { STREAM_URL="$1"; STREAM_HEADERS=(); STREAM_LABEL="KKPhim · Vietsub"; }
     meta() { echo '{"year":2011}'; }
     notify-send() { :; }
-    sleep() { :; }
     # As the last version left them: a cancelled download, and parts under another film's name.
     mkdir -p "$CACHE/downloads"
     echo "Bản: KKPhim · Vietsub" | tee "$old" > "$other"
@@ -1572,7 +1576,7 @@ test_download_old_rows() {
 
 test_claim_file() {
     local other
-    sleep 20 & other=$!
+    command sleep 20 & other=$!
     assert_eq "X.mp4" "$(claim_file "X" "kkphim:a:1" "KKPhim · Vietsub" "$other")" "first come" || return 1
     claim_file "X" "kkphim:a:1" "KKPhim · Vietsub" "$BASHPID" >/dev/null
     assert_eq 2 "$?" "the same content is being downloaded elsewhere" || return 1
@@ -1637,7 +1641,6 @@ test_download_after_upgrade() {
     meta() { echo '{"year":2011}'; }
     notify-send() { :; }
     show_error() { :; }
-    sleep() { :; }
     mkdir -p "$CACHE/downloads"
     # old_row <n> <file> <episode id> <version> <rc> [log line] -- as the last version left it.
     old_row() {
@@ -1695,7 +1698,6 @@ test_download_removed_while_naming() {
         echo '{"year":"2011\nx"}'
     }
     notify-send() { :; }
-    sleep() { :; }
     echo mine | tee "$DL/B.mp4" > "$DL/C.mp4"
     download_episode "kkphim:a:1" "A" "kkphim:gone:1" "B" "kkphim:c:1" "C" >/dev/null; wait
     assert_eq $'A.mp4\nC_(2011).mp4' "$(sed 's|.*/||' "$HOME/started")" "not started, and a clean year" || return 1
