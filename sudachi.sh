@@ -1701,7 +1701,8 @@ check_update() {
     self=$(readlink -f "$1")
     [[ -f "$self" ]] || return 0
     # A packaged copy never hints at -u, even when a manual one sharing the cache found "new".
-    if [[ "$(cat "$mark" 2>/dev/null)" == new ]] && packaged_by "$self" >/dev/null; then
+    # Asking takes a tenth of a second at every start; packages install nothing under $HOME.
+    if [[ "$self" != "$HOME"/* && "$(cat "$mark" 2>/dev/null)" == new ]] && packaged_by "$self" >/dev/null; then
         echo ok > "$mark"
     fi
     [[ -z "$(find "$mark" -mmin -1440 2>/dev/null)" ]] || return 0

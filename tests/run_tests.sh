@@ -1594,14 +1594,15 @@ test_claim_file() {
 }
 
 test_packaged_copy() {
-    local self="$TEST_HOME/pkg/sudachi" manual="$TEST_HOME/manual" net pm bin out
-    mkdir -p "$TEST_HOME/pkg"
+    # Outside $HOME, where packages install.
+    local self="$TESTS_TMP/pkg/sudachi" manual="$TEST_HOME/manual" net pm bin out
+    mkdir -p "$TESTS_TMP/pkg"
     echo '#!/bin/bash' | tee "$self" > "$manual"
     ln -s "$self" "$TEST_HOME/link"
     net=$(fake_bin curl 'echo x >> "$HOME/calls"; while [[ $# -gt 0 ]]; do [[ $1 == -o ]] && { printf "#!/bin/bash\necho new\n" > "$2"; exit; }; shift; done; echo new')
     # Each package manager alone; it owns only $self.
     for pm in pacman dpkg rpm; do
-        bin=$(fake_bin "$pm" '[[ "${@: -1}" == "$HOME/pkg/sudachi" ]] && echo sudachi-git')
+        bin=$(fake_bin "$pm" 'echo x >> "$HOME/asked"; [[ "${@: -1}" == */pkg/sudachi ]] && echo sudachi-git')
         if out=$(PATH="$bin:$net:$PATH" self_update "$TEST_HOME/link"); then echo "$pm: -u must fail" >&2; return 1; fi
         assert_contains "$out" "$pm" "names the package manager" || return 1
         assert_eq '#!/bin/bash' "$(cat "$self")" "$pm: packaged file untouched" || return 1
@@ -1616,9 +1617,15 @@ test_packaged_copy() {
         assert_eq ok "$(cat "$CACHE/update-check")" "$pm: nor a new one" || return 1
         [[ ! -e "$HOME/calls" ]] || { echo "$pm: nothing to ask main" >&2; return 1; }
 
+        # Every start comes by here until the update: no package manager for a file in $HOME.
+        echo new > "$CACHE/update-check"; rm "$HOME/asked"
+        PATH="$bin:$net:$PATH" check_update "$manual"; wait
+        assert_eq new "$(cat "$CACHE/update-check")" "$pm: the hint stays for a manual copy" || return 1
+        [[ ! -e "$HOME/asked" ]] || { echo "$pm: asked at every start" >&2; return 1; }
+
         PATH="$bin:$net:$PATH" self_update "$manual" >/dev/null || return 1
         assert_contains "$(cat "$manual")" "echo new" "$pm: a manual copy still updates" || return 1
-        rm "$bin/$pm" "$HOME/calls"; echo '#!/bin/bash' > "$manual"
+        rm "$bin/$pm" "$HOME/calls" "$HOME/asked"; echo '#!/bin/bash' > "$manual"
     done
 }
 
