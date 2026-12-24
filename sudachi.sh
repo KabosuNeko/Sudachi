@@ -1732,10 +1732,6 @@ handle_cli_args() {
     [[ $# -eq 0 ]] && return 0
 
     case "$1" in
-        -h|--help)
-            show_help
-            exit 0
-            ;;
         -s|--search)
             shift
             home "$*"
