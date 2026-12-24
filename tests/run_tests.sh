@@ -629,7 +629,7 @@ test_check_update() {
 
 test_handle_cli_args() {
     local out
-    out=$(handle_cli_args -h)
+    out=$(bash "$SCRIPT" -h)
     assert_contains "$out" "--search" "help has search" || return 1
     assert_contains "$out" "--continue" "help has continue" || return 1
 }
